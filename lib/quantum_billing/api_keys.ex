@@ -51,7 +51,30 @@ defmodule QuantumBilling.ApiKeys do
   def create_key(attrs, %User{} = owner, %Business{} = business) do
     {raw, changeset} = ApiKey.build(attrs, owner, business)
 
-    with {:ok, key} <- Repo.insert(changeset) do
+    # Serialize key creation with owner demotion/removal. Those transactions
+    # acquire this same set of membership row locks before changing ownership
+    # or revoking keys, so a new key cannot slip in after the revocation query.
+    result =
+      Repo.transaction(fn ->
+        Repo.all(
+          from m in Membership,
+            where: m.business_id == ^business.id and m.role == "owner",
+            lock: "FOR UPDATE"
+        )
+
+        case Repo.get_by(Membership, user_id: owner.id, business_id: business.id) do
+          %Membership{role: "owner"} ->
+            case Repo.insert(changeset) do
+              {:ok, key} -> key
+              {:error, changeset} -> Repo.rollback(changeset)
+            end
+
+          _not_an_owner ->
+            Repo.rollback(:not_owner)
+        end
+      end)
+
+    with {:ok, key} <- result do
       QuantumBilling.SecurityAlerts.admin_event(
         business,
         owner,
