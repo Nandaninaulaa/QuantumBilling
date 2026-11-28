@@ -447,19 +447,20 @@ defmodule QuantumBilling.Quotations do
          {:ok, delivery} <- QuotationNotifier.deliver_async(recipient, quotation) do
       audit(:email_quotation, quotation, actor, %{to: delivery.to_email})
 
-      quotation =
-        case quotation.status do
-          "Draft" ->
-            case mark_sent(actor, quotation) do
-              {:ok, sent} -> sent
-              {:error, _reason} -> with_assocs(quotation)
-            end
+      case quotation.status do
+        "Draft" ->
+          case mark_sent(actor, quotation) do
+            {:ok, sent} ->
+              {:ok, with_assocs(sent), delivery}
 
-          _other ->
-            with_assocs(quotation)
-        end
+            {:error, reason} ->
+              current = get_quotation(quotation.id) || with_assocs(quotation)
+              {:error, {:sent_transition_failed, current, delivery, reason}}
+          end
 
-      {:ok, quotation, delivery}
+        _other ->
+          {:ok, with_assocs(quotation), delivery}
+      end
     end
   end
 
