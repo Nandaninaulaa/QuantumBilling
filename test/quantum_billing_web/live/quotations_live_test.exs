@@ -189,6 +189,7 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/quotations/#{quotation}/edit")
 
       assert has_element?(view, "#quotation-number", quotation.number)
+      refute has_element?(view, "#quotation-revision-warning")
 
       assert {:error, {:live_redirect, %{to: path}}} =
                view
@@ -197,7 +198,6 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
 
       assert path == "/quotations/#{quotation.id}"
       assert Quotations.get_quotation(quotation.id).client_name == "Renamed Client"
-      refute has_element?(view, "#quotation-revision-warning")
     end
 
     test "warns when editing a sent quotation", %{conn: conn, scope: scope} do
