@@ -8,21 +8,6 @@ defmodule QuantumBilling.MailTest do
   alias QuantumBilling.Settings
   alias QuantumBilling.Settings.Organization
 
-  defmodule PublicRelayResolver do
-    def resolve_with_dns(_host), do: [{93, 184, 216, 34}]
-  end
-
-  setup_all do
-    previous = Application.get_env(:quantum_billing, :url_guard_resolver)
-    Application.put_env(:quantum_billing, :url_guard_resolver, PublicRelayResolver)
-
-    on_exit(fn ->
-      if is_nil(previous),
-        do: Application.delete_env(:quantum_billing, :url_guard_resolver),
-        else: Application.put_env(:quantum_billing, :url_guard_resolver, previous)
-    end)
-  end
-
   describe "smtp_config/1" do
     test "falls back to the application mailer when no relay is configured" do
       assert Mail.smtp_config(%Organization{}) == []
@@ -51,7 +36,7 @@ defmodule QuantumBilling.MailTest do
           smtp_password: nil
         })
 
-      assert config[:relay] == "93.184.216.34"
+      assert config[:relay] == "smtp.example.com"
       assert config[:auth] == :never
     end
 
@@ -65,7 +50,7 @@ defmodule QuantumBilling.MailTest do
         })
 
       assert config[:adapter] == Swoosh.Adapters.SMTP
-      assert config[:relay] == "93.184.216.34"
+      assert config[:relay] == "smtp.example.com"
       assert config[:port] == 587
       assert config[:ssl] == false
       # Required, not opportunistic: a downgrade would send the password in
@@ -110,7 +95,7 @@ defmodule QuantumBilling.MailTest do
       assert Mail.smtp_config(%Organization{smtp_host: "  "}) == []
 
       assert Mail.smtp_config(%Organization{smtp_host: " smtp.example.com "})[:relay] ==
-               "93.184.216.34"
+               "smtp.example.com"
     end
   end
 
@@ -288,6 +273,22 @@ defmodule QuantumBilling.MailTest do
       assert {:error, message} = Mail.deliver(email, organization)
       assert message =~ "SMTP host or port is not allowed"
       refute_email_sent()
+    end
+
+    test "the operator opt-in permits a private relay on a custom port" do
+      previous = Application.get_env(:quantum_billing, :smtp_allow_private_relay, false)
+      Application.put_env(:quantum_billing, :smtp_allow_private_relay, true)
+      on_exit(fn -> Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous) end)
+
+      email =
+        Swoosh.Email.new()
+        |> Swoosh.Email.to("someone@example.com")
+        |> Swoosh.Email.subject("Private relay test")
+
+      organization = %Organization{smtp_host: "127.0.0.1", smtp_port: 1025}
+
+      assert {:ok, _metadata} = Mail.deliver(email, organization)
+      assert_email_sent(subject: "Private relay test")
     end
 
     # Prod without SMTP_HOST uses this adapter (config/runtime.exs).
