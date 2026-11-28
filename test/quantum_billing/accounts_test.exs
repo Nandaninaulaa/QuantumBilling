@@ -343,12 +343,19 @@ defmodule QuantumBilling.AccountsTest do
       business = Businesses.default!()
       actor = owner_fixture()
       target = owner_fixture()
-      {:ok, %{raw: target_raw}} =
+      {:ok, %{key: target_key, raw: target_raw}} =
         ApiKeys.create_key(%{"name" => "Target", "scopes" => ["invoices:read"]}, target, business)
       {:ok, %{raw: actor_raw}} =
         ApiKeys.create_key(%{"name" => "Actor", "scopes" => ["invoices:read"]}, actor, business)
 
       assert {:ok, _} = Accounts.set_role(business, target, "staff", actor)
+      assert ApiKeys.authenticate(target_raw) == :error
+      assert %DateTime{} = ApiKeys.get_key(business, target_key.id).revoked_at
+      assert {:error, :not_owner} =
+               ApiKeys.create_key(%{"name" => "Too late", "scopes" => ["invoices:read"]}, target, business)
+
+      # Restoring ownership must not make the previously revoked token usable again.
+      assert {:ok, _} = Accounts.set_role(business, target, "owner", actor)
       assert ApiKeys.authenticate(target_raw) == :error
       assert {:ok, _} = ApiKeys.authenticate(actor_raw)
     end
@@ -356,12 +363,13 @@ defmodule QuantumBilling.AccountsTest do
     test "removing a member revokes keys created for that business" do
       business = Businesses.default!()
       actor = owner_fixture()
-      target = user_fixture()
-      {:ok, %{raw: raw}} =
+      target = owner_fixture()
+      {:ok, %{key: key, raw: raw}} =
         ApiKeys.create_key(%{"name" => "Target", "scopes" => ["invoices:read"]}, target, business)
 
       assert {:ok, _} = Accounts.remove_member(business, target, actor)
       assert ApiKeys.authenticate(raw) == :error
+      assert %DateTime{} = ApiKeys.get_key(business, key.id).revoked_at
     end
 
     test "concurrent owner removals leave at least one owner" do
