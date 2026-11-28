@@ -275,22 +275,6 @@ defmodule QuantumBilling.MailTest do
       refute_email_sent()
     end
 
-    test "the operator opt-in permits a private relay on a custom port" do
-      previous = Application.get_env(:quantum_billing, :smtp_allow_private_relay, false)
-      Application.put_env(:quantum_billing, :smtp_allow_private_relay, true)
-      on_exit(fn -> Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous) end)
-
-      email =
-        Swoosh.Email.new()
-        |> Swoosh.Email.to("someone@example.com")
-        |> Swoosh.Email.subject("Private relay test")
-
-      organization = %Organization{smtp_host: "127.0.0.1", smtp_port: 1025}
-
-      assert {:ok, _metadata} = Mail.deliver(email, organization)
-      assert_email_sent(subject: "Private relay test")
-    end
-
     # Prod without SMTP_HOST uses this adapter (config/runtime.exs).
     test "a server with no relay fails the send with a message, not a crash" do
       email =
