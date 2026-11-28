@@ -101,6 +101,12 @@ defmodule QuantumBillingWeb.API.V1.QuotationController do
         {:error, :expired} ->
           conflict(:expired, "This quotation has expired. Extend valid_until first.")
 
+        {:error, {:sent_transition_failed, current, delivery, _reason}} ->
+          conflict(
+            :sent_transition_failed,
+            "The email was queued for #{delivery.to_email}, but quotation #{current.number} could not be marked Sent (current status: #{current.status}). Do not retry unless another email is intended."
+          )
+
         {:error, fields} when is_map(fields) ->
           validation_failed(fields)
 
