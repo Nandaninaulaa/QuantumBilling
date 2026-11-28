@@ -566,6 +566,13 @@ defmodule QuantumBilling.Backup do
     cast =
       for field <- fields, into: %{} do
         value = Map.get(row, Atom.to_string(field), Map.get(row, field))
+
+        value =
+          if schema == Quotation and field == :revision and
+               not Map.has_key?(row, "revision") and not Map.has_key?(row, :revision),
+            do: 1,
+            else: value
+
         value = if field == :custom_fields and is_nil(value), do: %{}, else: value
         # Files from before GST reverse charge have none of its tax: 0.
         value = if field in @reverse_charge_fields and is_nil(value), do: 0, else: value
