@@ -473,12 +473,20 @@ the email is queued; a Draft becomes Sent. An expired quotation is refused with
 
 ### `POST /api/v1/quotations/:id/accept` · `POST /api/v1/quotations/:id/decline`
 
-Empty body. A Draft or Sent quotation becomes Accepted or Declined. Any other
-status, or accepting an expired quotation, is refused with `409`
-`invalid_transition`. If the quotation changes between the request's initial
-read and its locked transition, the API returns `409 stale_revision` instead
-of applying an answer to a different revision. Converting into an invoice,
-editing and deleting are done in the application.
+Send the revision the caller last fetched:
+
+```json
+{"revision": 3}
+```
+
+The revision is required and must be a positive integer. A Draft or Sent
+quotation becomes Accepted or Declined. Any other status, or accepting an
+expired quotation, is refused with `409 invalid_transition`. If the supplied
+revision is no longer current — either before the request starts or before the
+locked transition — the API returns `409 stale_revision` without applying an
+answer to a different revision. A missing or invalid revision, or any unknown
+body field, is refused with `422 validation_failed`. Converting into an
+invoice, editing and deleting are done in the application.
 
 ## OpenAPI
 
