@@ -36,16 +36,26 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
         {:ok, gone(socket)}
 
       quotation ->
-        if connected?(socket), do: Events.subscribe(Events.quotation_topic(quotation.id))
+        quotation =
+          if connected?(socket) do
+            Events.subscribe(Events.quotation_topic(quotation.id))
+            Quotations.get_quotation_by_token(token)
+          else
+            quotation
+          end
 
-        {:ok,
-         socket
-         |> assign(:page_title, "Quotation #{quotation.number}")
-         |> assign(:noindex, true)
-         |> assign(:business, business)
-         |> assign(:token, token)
-         |> assign(:answer_error, nil)
-         |> assign_quotation(quotation)}
+        if quotation do
+          {:ok,
+           socket
+           |> assign(:page_title, "Quotation #{quotation.number}")
+           |> assign(:noindex, true)
+           |> assign(:business, business)
+           |> assign(:token, token)
+           |> assign(:answer_error, nil)
+           |> assign_quotation(quotation)}
+        else
+          {:ok, gone(socket)}
+        end
     end
   end
 
