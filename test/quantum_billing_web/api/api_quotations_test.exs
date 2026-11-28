@@ -218,11 +218,17 @@ defmodule QuantumBillingWeb.API.QuotationsTest do
       {raw, _key} = api_key_fixture(["quotations:write"])
       quotation = quotation(client)
 
-      conn = raw |> api_conn() |> api_post(~p"/api/v1/quotations/#{quotation.id}/accept", %{})
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/quotations/#{quotation.id}/accept", %{"revision" => quotation.revision})
       assert json_response(conn, 200)["data"]["status"] == "Accepted"
       assert Repo.get!(Quotation, quotation.id).status == "Accepted"
 
-      conn = raw |> api_conn() |> api_post(~p"/api/v1/quotations/#{quotation.id}/decline", %{})
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/quotations/#{quotation.id}/decline", %{"revision" => quotation.revision})
       assert json_response(conn, 409)["error"]["code"] == "invalid_transition"
     end
 
@@ -257,7 +263,10 @@ defmodule QuantumBillingWeb.API.QuotationsTest do
       conn =
         raw
         |> api_conn()
-        |> api_post(~p"/api/v1/quotations/#{quotation.id}/accept", %{})
+        |> api_post(
+          ~p"/api/v1/quotations/#{quotation.id}/accept",
+          %{"revision" => quotation.revision}
+        )
 
       assert json_response(conn, 409)["error"]["code"] == "stale_revision"
       current = Repo.get!(Quotation, quotation.id)
@@ -265,11 +274,59 @@ defmodule QuantumBillingWeb.API.QuotationsTest do
       assert current.revision == quotation.revision + 1
     end
 
-    test "an expired quotation cannot be accepted, and a body is refused", %{client: client} do
+    test "requires a client revision and refuses unknown fields", %{client: client} do
+      {raw, _key} = api_key_fixture(["quotations:write"])
+      open = quotation(client)
+
+      missing_revision =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/quotations/#{open.id}/accept", %{})
+
+      assert json_response(missing_revision, 422)["error"]["fields"]["revision"]
+
+      unknown_field =
+        raw
+        |> api_conn()
+        |> api_post(
+          ~p"/api/v1/quotations/#{open.id}/decline",
+          %{"revision" => open.revision, "status" => "Accepted"}
+        )
+
+      assert json_response(unknown_field, 422)["error"]["fields"]["status"]
+      assert Repo.get!(Quotation, open.id).status == "Draft"
+    end
+
+    test "rejects an answer for a revision older than the one fetched by the API", %{client: client} do
+      {raw, _key} = api_key_fixture(["quotations:write"])
+      quotation = quotation(client)
+
+      current =
+        quotation
+        |> Ecto.Changeset.change(revision: quotation.revision + 1)
+        |> Repo.update!()
+
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(
+          ~p"/api/v1/quotations/#{quotation.id}/accept",
+          %{"revision" => quotation.revision}
+        )
+
+      assert json_response(conn, 409)["error"]["code"] == "stale_revision"
+      assert Repo.get!(Quotation, quotation.id).status == "Draft"
+      assert Repo.get!(Quotation, quotation.id).revision == current.revision
+    end
+
+    test "an expired quotation cannot be accepted", %{client: client} do
       {raw, _key} = api_key_fixture(["quotations:write"])
       expired = client |> quotation() |> expire!()
 
-      conn = raw |> api_conn() |> api_post(~p"/api/v1/quotations/#{expired.id}/accept", %{})
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/quotations/#{expired.id}/accept", %{"revision" => expired.revision})
       assert json_response(conn, 409)["error"]["code"] == "invalid_transition"
 
       open = quotation(client)
