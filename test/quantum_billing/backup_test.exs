@@ -175,6 +175,24 @@ defmodule QuantumBilling.BackupTest do
       assert fresh.id > binned.id
     end
 
+    test "restores legacy quotation rows without revision metadata", %{scope: scope} do
+      open = QuantumBilling.QuotationsFixtures.quotation_fixture(scope)
+      accepted = QuantumBilling.QuotationsFixtures.accepted_quotation_fixture(scope)
+
+      legacy_data =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.update!("quotations", fn rows ->
+          Enum.map(rows, fn row ->
+            Map.drop(row, ["revision", "accepted_revision", "accepted_total", "accepted_at"])
+          end)
+        end)
+
+      assert {:ok, %{quotations: 2}} = Backup.restore_json(Jason.encode!(legacy_data))
+      assert QuantumBilling.Quotations.get_quotation(open.id).revision == 1
+      assert QuantumBilling.Quotations.get_quotation(accepted.id).revision == 1
+    end
+
     test "brings back e-way bill extensions and transport documents" do
       invoice = invoice_fixture(client_fixture())
 
