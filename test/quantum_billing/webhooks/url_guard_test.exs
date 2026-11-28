@@ -215,6 +215,8 @@ defmodule QuantumBilling.Webhooks.UrlGuardTest do
 
     test "limits custom SMTP ports unless the operator opts in" do
       previous = Application.get_env(:quantum_billing, :smtp_allow_private_relay, false)
+      on_exit(fn -> Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous) end)
+
       Application.put_env(:quantum_billing, :smtp_allow_private_relay, false)
 
       assert UrlGuard.smtp_port_allowed?(25)
@@ -227,8 +229,6 @@ defmodule QuantumBilling.Webhooks.UrlGuardTest do
       Application.put_env(:quantum_billing, :smtp_allow_private_relay, true)
       assert UrlGuard.smtp_port_allowed?(1025)
       assert UrlGuard.smtp_port_allowed?(5432)
-    after
-      Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous)
     end
   end
 end
