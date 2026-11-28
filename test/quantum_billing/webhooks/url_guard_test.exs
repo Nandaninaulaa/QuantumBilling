@@ -212,5 +212,23 @@ defmodule QuantumBilling.Webhooks.UrlGuardTest do
       assert {:error, "could not be resolved"} = UrlGuard.check_smtp_host("missing.smtp.test")
       assert {:error, "could not be resolved"} = UrlGuard.pin_host("missing.smtp.test")
     end
+
+    test "limits custom SMTP ports unless the operator opts in" do
+      previous = Application.get_env(:quantum_billing, :smtp_allow_private_relay, false)
+      Application.put_env(:quantum_billing, :smtp_allow_private_relay, false)
+
+      assert UrlGuard.smtp_port_allowed?(25)
+      assert UrlGuard.smtp_port_allowed?(465)
+      assert UrlGuard.smtp_port_allowed?(587)
+      assert UrlGuard.smtp_port_allowed?(2525)
+      refute UrlGuard.smtp_port_allowed?(1025)
+      refute UrlGuard.smtp_port_allowed?(5432)
+
+      Application.put_env(:quantum_billing, :smtp_allow_private_relay, true)
+      assert UrlGuard.smtp_port_allowed?(1025)
+      assert UrlGuard.smtp_port_allowed?(5432)
+    after
+      Application.put_env(:quantum_billing, :smtp_allow_private_relay, previous)
+    end
   end
 end
