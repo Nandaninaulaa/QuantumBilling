@@ -11,6 +11,9 @@ defmodule QuantumBilling.Webhooks.UrlGuardTest do
     def resolve_with_dns("public.smtp.test"), do: [{93, 184, 216, 34}]
     def resolve_with_dns("mixed.smtp.test"), do: [{93, 184, 216, 34}, {10, 0, 0, 8}]
     def resolve_with_dns("private.smtp.test"), do: [{10, 0, 0, 8}]
+    def resolve_with_dns("127.0.0.1"), do: [{127, 0, 0, 1}]
+    def resolve_with_dns("169.254.169.254"), do: [{169, 254, 169, 254}]
+    def resolve_with_dns("db"), do: [{172, 17, 0, 2}]
     def resolve_with_dns(_host), do: []
   end
 
@@ -183,6 +186,20 @@ defmodule QuantumBilling.Webhooks.UrlGuardTest do
     test "accepts and pins a public SMTP hostname" do
       assert :ok = UrlGuard.check_smtp_host("public.smtp.test")
       assert {:ok, "93.184.216.34"} = UrlGuard.pin_host("public.smtp.test")
+    end
+
+    test "rejects private IP literals and internal hostnames" do
+      for host <- [
+            "127.0.0.1",
+            "169.254.169.254",
+            "localhost",
+            "metadata.google.internal",
+            "db.local",
+            "db"
+          ] do
+        assert {:error, message} = UrlGuard.check_smtp_host(host), "#{host} was allowed"
+        assert message =~ "inside the server's own network", "#{host}: #{message}"
+      end
     end
 
     test "rejects private and mixed public/private DNS answers" do
