@@ -146,7 +146,12 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("set_role", %{"id" => id, "role" => role}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.set_role(socket.assigns.current_scope.business, user, role, socket.assigns.current_scope.user) do
+      case Accounts.set_role(
+             socket.assigns.current_scope.business,
+             user,
+             role,
+             socket.assigns.current_scope.user
+           ) do
         {:ok, _membership} ->
           if old_role != role do
             audit(socket, :member_role_changed, user,
@@ -176,7 +181,11 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("remove", %{"id" => id}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.remove_member(socket.assigns.current_scope.business, user, socket.assigns.current_scope.user) do
+      case Accounts.remove_member(
+             socket.assigns.current_scope.business,
+             user,
+             socket.assigns.current_scope.user
+           ) do
         {:ok, _membership} ->
           audit(socket, :member_removed, user, details: %{"role" => old_role})
           QuantumBillingWeb.UserAuth.disconnect_user(user)
@@ -327,7 +336,13 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                   phx-click="set_role"
                   phx-value-id={user.id}
                   phx-value-role="staff"
-                  data-confirm={api_key_confirmation("Make #{user.email} staff? They will lose access to accounts, credentials and the data export.", user, @api_keys_by_creator)}
+                  data-confirm={
+                    api_key_confirmation(
+                      "Make #{user.email} staff? They will lose access to accounts, credentials and the data export.",
+                      user,
+                      @api_keys_by_creator
+                    )
+                  }
                   data-confirm-tone="neutral"
                   class="btn btn-xs btn-ghost"
                 >
@@ -347,7 +362,13 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                   id={"remove-member-#{user.id}"}
                   phx-click="remove"
                   phx-value-id={user.id}
-                  data-confirm={api_key_confirmation("Remove #{user.email} from #{@current_scope.business.name}? Their account and other businesses stay as they are.", user, @api_keys_by_creator)}
+                  data-confirm={
+                    api_key_confirmation(
+                      "Remove #{user.email} from #{@current_scope.business.name}? Their account and other businesses stay as they are.",
+                      user,
+                      @api_keys_by_creator
+                    )
+                  }
                   class="btn btn-xs btn-ghost text-error"
                 >
                   Remove
