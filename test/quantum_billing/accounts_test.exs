@@ -351,6 +351,11 @@ defmodule QuantumBilling.AccountsTest do
       assert {:ok, _} = Accounts.set_role(business, target, "staff", actor)
       assert ApiKeys.authenticate(target_raw) == :error
       assert %DateTime{} = ApiKeys.get_key(business, target_key.id).revoked_at
+      assert QuantumBilling.Repo.get_by(QuantumBilling.Audit.AuditLog,
+               action: "api_key_revoked",
+               resource_id: to_string(target_key.id),
+               user_id: actor.id
+             )
       assert {:error, :not_owner} =
                ApiKeys.create_key(%{"name" => "Too late", "scopes" => ["invoices:read"]}, target, business)
 
@@ -370,6 +375,11 @@ defmodule QuantumBilling.AccountsTest do
       assert {:ok, _} = Accounts.remove_member(business, target, actor)
       assert ApiKeys.authenticate(raw) == :error
       assert %DateTime{} = ApiKeys.get_key(business, key.id).revoked_at
+      assert QuantumBilling.Repo.get_by(QuantumBilling.Audit.AuditLog,
+               action: "api_key_revoked",
+               resource_id: to_string(key.id),
+               user_id: actor.id
+             )
     end
 
     test "removing an owner only revokes their keys for the removed business" do
