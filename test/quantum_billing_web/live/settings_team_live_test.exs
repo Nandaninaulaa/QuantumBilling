@@ -190,7 +190,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert role(staff) == "staff"
     end
 
-    test "offboarding confirmations list the active API keys that will be revoked", %{conn: conn} do
+    test "offboarding confirmations list the unrevoked API keys that will be revoked", %{conn: conn, user: actor} do
       target = owner_fixture(%{email: "api-owner@example.com"})
       business = Businesses.default!()
 
@@ -211,7 +211,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, _} =
         ApiKeys.create_key(
           %{"name" => "Current owner key", "scopes" => ["invoices:read"]},
-          conn.assigns.current_scope.user,
+          actor,
           business
         )
 
