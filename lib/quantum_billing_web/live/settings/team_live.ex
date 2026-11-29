@@ -46,7 +46,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
     case keys do
       [] ->
-        message <> " No active API keys created by this member need revocation."
+        message <> " No unrevoked API keys created by this member need revocation."
 
       keys ->
         names = Enum.map_join(keys, ", ", & &1.name)
