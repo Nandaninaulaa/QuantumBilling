@@ -81,6 +81,13 @@ defmodule QuantumBillingWeb.SettingsLive.ApiKeys do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign_form(socket, params, Map.put(changeset, :action, :insert))}
+
+      {:error, :not_owner} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Only a current owner can create API keys.")
+         |> assign(:new_key, nil)
+         |> load_keys()}
     end
   end
 
