@@ -372,6 +372,33 @@ defmodule QuantumBilling.AccountsTest do
       assert %DateTime{} = ApiKeys.get_key(business, key.id).revoked_at
     end
 
+    test "removing an owner only revokes their keys for the removed business" do
+      actor = owner_fixture()
+      target = owner_fixture()
+      business = Businesses.default!()
+      {:ok, other_business} = Businesses.create(target, %{"name" => "Second firm"})
+
+      {:ok, %{raw: current_business_key}} =
+        ApiKeys.create_key(
+          %{"name" => "Current firm", "scopes" => ["invoices:read"]},
+          target,
+          business
+        )
+
+      {:ok, %{raw: other_business_key}} =
+        QuantumBilling.Repo.with_business(other_business, fn ->
+          ApiKeys.create_key(
+            %{"name" => "Second firm", "scopes" => ["invoices:read"]},
+            target,
+            other_business
+          )
+        end)
+
+      assert {:ok, _} = Accounts.remove_member(business, target, actor)
+      assert ApiKeys.authenticate(current_business_key) == :error
+      assert {:ok, _} = ApiKeys.authenticate(other_business_key)
+    end
+
     test "concurrent owner removals leave at least one owner" do
       business = Businesses.default!()
       owner1 = owner_fixture()
