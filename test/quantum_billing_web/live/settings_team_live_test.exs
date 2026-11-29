@@ -190,7 +190,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert role(staff) == "staff"
     end
 
-    test "offboarding confirmations list the unrevoked API keys that will be revoked", %{conn: conn, user: actor} do
+    test "offboarding confirmations list unrevoked API keys", %{conn: conn, user: actor} do
       target = owner_fixture(%{email: "api-owner@example.com"})
       business = Businesses.default!()
 
