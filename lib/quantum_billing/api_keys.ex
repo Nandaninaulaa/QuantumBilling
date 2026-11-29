@@ -109,7 +109,8 @@ defmodule QuantumBilling.ApiKeys do
     keys =
       Repo.all(
         from k in ApiKey,
-          where: k.business_id == ^business_id and k.created_by_id == ^user_id and is_nil(k.revoked_at),
+          where: k.business_id == ^business_id and k.created_by_id == ^user_id,
+          where: is_nil(k.revoked_at),
           lock: "FOR UPDATE"
       )
 
@@ -136,7 +137,9 @@ defmodule QuantumBilling.ApiKeys do
              from k in ApiKey,
                join: b in assoc(k, :business),
                join: m in Membership,
-               on: m.business_id == k.business_id and m.user_id == k.created_by_id and m.role == "owner",
+               on:
+                 m.business_id == k.business_id and m.user_id == k.created_by_id and
+                   m.role == "owner",
                where: k.hashed_key == ^ApiKey.hash(raw) and is_nil(b.archived_at),
                preload: [business: b]
            ),
