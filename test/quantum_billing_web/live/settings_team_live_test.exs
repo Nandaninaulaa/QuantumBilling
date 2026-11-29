@@ -10,6 +10,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
   import QuantumBilling.AccountsFixtures
 
   alias QuantumBilling.Accounts
+  alias QuantumBilling.ApiKeys
   alias QuantumBilling.Businesses
 
   setup :register_and_log_in_owner
@@ -187,6 +188,38 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       html = render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
       assert html =~ "is now staff"
       assert role(staff) == "staff"
+    end
+
+    test "offboarding confirmations list the active API keys that will be revoked", %{conn: conn} do
+      target = owner_fixture(%{email: "api-owner@example.com"})
+      business = Businesses.default!()
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Inventory sync", "scopes" => ["invoices:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Billing export", "scopes" => ["clients:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Current owner key", "scopes" => ["invoices:read"]},
+          conn.assigns.current_scope.user,
+          business
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+      html = render(view)
+
+      assert html =~ "2 API keys: Inventory sync, Billing export."
+      refute html =~ "2 API keys: Inventory sync, Billing export, Current owner key"
     end
 
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
