@@ -357,7 +357,11 @@ defmodule QuantumBilling.AccountsTest do
                user_id: actor.id
              )
       assert {:error, :not_owner} =
-               ApiKeys.create_key(%{"name" => "Too late", "scopes" => ["invoices:read"]}, target, business)
+               ApiKeys.create_key(
+                 %{"name" => "Too late", "scopes" => ["invoices:read"]},
+                 target,
+                 business
+               )
 
       # Restoring ownership must not make the previously revoked token usable again.
       assert {:ok, _} = Accounts.set_role(business, target, "owner", actor)
