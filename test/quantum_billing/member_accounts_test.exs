@@ -186,6 +186,26 @@ defmodule QuantumBilling.MemberAccountsTest do
       refute Repo.get_by(UserToken, user_id: user.id)
     end
 
+    test "a stale request cannot replace the password after setup completed", %{user: user} do
+      attrs = %{
+        "password" => "first chosen password",
+        "password_confirmation" => "first chosen password"
+      }
+
+      assert {:ok, {first, _tokens}} = Accounts.set_initial_password(user, attrs)
+
+      assert {:error, :not_required} =
+               Accounts.set_initial_password(user, %{
+                 "password" => "second chosen password",
+                 "password_confirmation" => "second chosen password"
+               })
+
+      persisted = Repo.get!(User, user.id)
+      assert persisted.hashed_password == first.hashed_password
+      assert User.valid_password?(persisted, "first chosen password")
+      refute User.valid_password?(persisted, "second chosen password")
+    end
+
     test "refuses the temporary password itself", %{user: user} do
       assert {:error, changeset} =
                Accounts.set_initial_password(user, %{
