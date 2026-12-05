@@ -530,29 +530,11 @@ defmodule QuantumBilling.Accounts do
   `password_change_required` and expiring every token. Returns the user and
   the expired tokens. Refuses an account with no temporary password.
   """
-  def set_initial_password(%User{id: user_id}, attrs) when not is_nil(user_id) do
-    Repo.transact(fn ->
-      case Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE") do
-        %User{password_change_required: true} = locked_user ->
-          changeset =
-            locked_user
-            |> change_initial_password(attrs)
-            |> Ecto.Changeset.put_change(:password_change_required, false)
-
-          with {:ok, updated} <- Repo.update(changeset) do
-            tokens_to_expire = Repo.all_by(UserToken, user_id: updated.id)
-
-            Repo.delete_all(
-              from(t in UserToken, where: t.id in ^Enum.map(tokens_to_expire, & &1.id))
-            )
-
-            {:ok, {updated, tokens_to_expire}}
-          end
-
-        _already_completed_or_missing ->
-          {:error, :not_required}
-      end
-    end)
+  def set_initial_password(%User{password_change_required: true} = user, attrs) do
+    user
+    |> change_initial_password(attrs)
+    |> Ecto.Changeset.put_change(:password_change_required, false)
+    |> update_user_and_delete_all_tokens()
   end
 
   def set_initial_password(%User{}, _attrs), do: {:error, :not_required}
