@@ -216,8 +216,6 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
         )
 
       {:ok, view, _html} = live(conn, ~p"/settings/team")
-      html = render(view)
-
       assert has_element?(
                view,
                ~s(#demote-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
