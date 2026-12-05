@@ -56,6 +56,14 @@ defmodule QuantumBilling.ApiKeys do
     # or revoking keys, so a new key cannot slip in after the revocation query.
     result =
       Repo.transaction(fn ->
+        # Serialize key issuance with membership changes for this business.
+        # Membership changes take this business lock before locking owner rows.
+        Repo.one!(
+          from b in Business,
+            where: b.id == ^business.id,
+            lock: "FOR UPDATE"
+        )
+
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
