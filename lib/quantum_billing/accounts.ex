@@ -228,6 +228,7 @@ defmodule QuantumBilling.Accounts do
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
             lock: "FOR UPDATE"
         )
 
@@ -273,6 +274,7 @@ defmodule QuantumBilling.Accounts do
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
             lock: "FOR UPDATE"
         )
 
