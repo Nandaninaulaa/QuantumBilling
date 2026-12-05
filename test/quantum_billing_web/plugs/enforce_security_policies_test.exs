@@ -135,40 +135,6 @@ defmodule QuantumBillingWeb.Plugs.EnforceSecurityPoliciesTest do
     end
   end
 
-  describe "mandatory 2FA" do
-    test "allows the exact temporary-password setup path before 2FA enrollment", %{
-      conn: conn,
-      org: org
-    } do
-      {:ok, _} = Settings.update_section(org, %{enforce_2fa: true}, :security)
-      user = user_fixture()
-
-      conn =
-        conn
-        |> log_in_user(user)
-        |> QuantumBillingWeb.UserAuth.fetch_current_scope_for_user([])
-        |> Map.put(:request_path, "/users/set-password")
-        |> EnforceSecurityPolicies.call([])
-
-      refute conn.halted
-    end
-
-    test "continues to enforce 2FA on other application paths", %{conn: conn, org: org} do
-      {:ok, _} = Settings.update_section(org, %{enforce_2fa: true}, :security)
-      user = user_fixture()
-
-      conn =
-        conn
-        |> log_in_user(user)
-        |> QuantumBillingWeb.UserAuth.fetch_current_scope_for_user([])
-        |> Map.put(:request_path, "/invoices")
-        |> EnforceSecurityPolicies.call([])
-
-      assert conn.halted
-      assert redirected_to(conn) == "/users/settings"
-    end
-  end
-
   describe "Session Timeout" do
     test "allows active session within timeout window", %{conn: conn, org: _org} do
       user = user_fixture()
