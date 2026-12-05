@@ -134,8 +134,7 @@ defmodule QuantumBillingWeb.Plugs.EnforceSecurityPolicies do
   defp enrolled?(user), do: QuantumBilling.Accounts.TwoFactor.enabled?(user)
 
   defp exempt_path?(path) do
-    path == "/users/set-password" or
-      String.starts_with?(path, "/users/settings") or
+    String.starts_with?(path, "/users/settings") or
       String.starts_with?(path, "/users/log-out") or
       String.starts_with?(path, "/users/two-factor")
   end
