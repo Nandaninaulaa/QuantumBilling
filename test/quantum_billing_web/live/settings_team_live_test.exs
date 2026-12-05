@@ -218,8 +218,25 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
       html = render(view)
 
-      assert html =~ "2 API keys: Inventory sync, Billing export."
-      refute html =~ "2 API keys: Inventory sync, Billing export, Current owner key"
+      assert has_element?(
+               view,
+               ~s(#demote-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#remove-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
+             )
+
+      refute has_element?(
+               view,
+               ~s(#demote-member-#{target.id}[data-confirm*="Current owner key"])
+             )
+
+      refute has_element?(
+               view,
+               ~s(#remove-member-#{target.id}[data-confirm*="Current owner key"])
+             )
     end
 
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
