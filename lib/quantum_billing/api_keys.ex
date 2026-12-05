@@ -59,10 +59,19 @@ defmodule QuantumBilling.ApiKeys do
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
             lock: "FOR UPDATE"
         )
 
-        case Repo.get_by(Membership, user_id: owner.id, business_id: business.id) do
+        # Lock the creator's current membership as well. The ordered owner-row
+        # lock above uses the same order as membership changes; this second
+        # lock ensures a concurrent removal cannot delete the creator between
+        # the owner check and key insert.
+        case Repo.one(
+               from m in Membership,
+                 where: m.user_id == ^owner.id and m.business_id == ^business.id,
+                 lock: "FOR UPDATE"
+             ) do
           %Membership{role: "owner"} ->
             case Repo.insert(changeset) do
               {:ok, key} -> key
