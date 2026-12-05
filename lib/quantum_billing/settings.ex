@@ -97,16 +97,7 @@ defmodule QuantumBilling.Settings do
           %{id: id} = ensure_organization()
           organization = Repo.one!(from o in Organization, where: o.id == ^id, lock: "FOR UPDATE")
 
-          # Reapply only fields that the original changeset actually changed.
-          # Re-casting the full stale form params can overwrite counters updated
-          # while this request waited for the organization row lock.
-          locked_attrs =
-            Map.new(original.changes, fn {field, value} -> {Atom.to_string(field), value} end)
-
-          changeset =
-            organization
-            |> change_organization(locked_attrs, section)
-            |> resolve_relay(section)
+          changeset = change_organization(organization, attrs, section)
 
           with {:ok, saved} <- save(changeset, section),
                :ok <- audit_section(changeset, section, user_id: scope.user.id) do
