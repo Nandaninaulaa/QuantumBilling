@@ -333,6 +333,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                 <button
                   :if={Membership.owner?(member) and @owner_count > 1}
                   type="button"
+                  id={"demote-member-#{user.id}"}
                   phx-click="set_role"
                   phx-value-id={user.id}
                   phx-value-role="staff"
