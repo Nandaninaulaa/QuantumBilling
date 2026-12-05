@@ -12,6 +12,7 @@ defmodule QuantumBilling.ApiKeys do
   alias QuantumBilling.ApiKeys.{ApiKey, IdempotencyKey}
   alias QuantumBilling.Audit
   alias QuantumBilling.Businesses.Business
+  alias QuantumBilling.Businesses.Membership
   alias QuantumBilling.Repo
 
   # `last_used_at` is updated at most once a minute, so reads don't all become writes.
@@ -50,7 +51,47 @@ defmodule QuantumBilling.ApiKeys do
   def create_key(attrs, %User{} = owner, %Business{} = business) do
     {raw, changeset} = ApiKey.build(attrs, owner, business)
 
-    with {:ok, key} <- Repo.insert(changeset) do
+    # Serialize key creation with owner demotion/removal. Those transactions
+    # acquire this same set of membership row locks before changing ownership
+    # or revoking keys, so a new key cannot slip in after the revocation query.
+    result =
+      Repo.transaction(fn ->
+        # Serialize key issuance with membership changes for this business.
+        # Membership changes take this business lock before locking owner rows.
+        Repo.one!(
+          from b in Business,
+            where: b.id == ^business.id,
+            lock: "FOR UPDATE"
+        )
+
+        Repo.all(
+          from m in Membership,
+            where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
+            lock: "FOR UPDATE"
+        )
+
+        # Lock the creator's current membership as well. The ordered owner-row
+        # lock above uses the same order as membership changes; this second
+        # lock ensures a concurrent removal cannot delete the creator between
+        # the owner check and key insert.
+        case Repo.one(
+               from m in Membership,
+                 where: m.user_id == ^owner.id and m.business_id == ^business.id,
+                 lock: "FOR UPDATE"
+             ) do
+          %Membership{role: "owner"} ->
+            case Repo.insert(changeset) do
+              {:ok, key} -> key
+              {:error, changeset} -> Repo.rollback(changeset)
+            end
+
+          _not_an_owner ->
+            Repo.rollback(:not_owner)
+        end
+      end)
+
+    with {:ok, key} <- result do
       QuantumBilling.SecurityAlerts.admin_event(
         business,
         owner,
@@ -80,6 +121,28 @@ defmodule QuantumBilling.ApiKeys do
     end
   end
 
+  @doc "Revokes a creator's keys for one business; call inside the membership transaction."
+  def revoke_creator_keys(%Business{id: business_id}, %User{id: user_id}, actor) do
+    keys =
+      Repo.all(
+        from k in ApiKey,
+          where: k.business_id == ^business_id and k.created_by_id == ^user_id,
+          where: is_nil(k.revoked_at),
+          lock: "FOR UPDATE"
+      )
+
+    Enum.each(keys, fn key ->
+      {:ok, _revoked} = key |> ApiKey.revoke_changeset() |> Repo.update()
+
+      Audit.log_event(:api_key_revoked, "ApiKey", key.id,
+        user_id: actor && actor.id,
+        details: %{name: key.name, prefix: key.prefix, reason: "creator_membership_changed"}
+      )
+    end)
+
+    length(keys)
+  end
+
   @doc """
   The usable key for a raw bearer token, or `:error` for any malformed, unknown, revoked or expired key.
   """
@@ -90,6 +153,10 @@ defmodule QuantumBilling.ApiKeys do
            Repo.one(
              from k in ApiKey,
                join: b in assoc(k, :business),
+               join: m in Membership,
+               on:
+                 m.business_id == k.business_id and m.user_id == k.created_by_id and
+                   m.role == "owner",
                where: k.hashed_key == ^ApiKey.hash(raw) and is_nil(b.archived_at),
                preload: [business: b]
            ),

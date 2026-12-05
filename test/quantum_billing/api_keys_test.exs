@@ -53,6 +53,39 @@ defmodule QuantumBilling.ApiKeysTest do
       assert ApiKeys.authenticate(nil) == :error
     end
 
+    test "refuses a key when its creator is no longer an owner, even without revocation" do
+      owner = owner_fixture()
+      business = Businesses.default!()
+
+      {:ok, %{key: key, raw: raw}} =
+        ApiKeys.create_key(
+          %{"name" => "Legacy integration", "scopes" => ["invoices:read"]},
+          owner,
+          business
+        )
+
+      {:ok, _membership} = Businesses.put_membership(owner, business, "staff")
+
+      assert ApiKeys.authenticate(raw) == :error
+      assert is_nil(ApiKeys.get_key(business, key.id).revoked_at)
+    end
+
+    test "refuses a key whose creator reference has been nilified" do
+      owner = owner_fixture()
+      business = Businesses.default!()
+
+      {:ok, %{key: key, raw: raw}} =
+        ApiKeys.create_key(
+          %{"name" => "Orphaned integration", "scopes" => ["invoices:read"]},
+          owner,
+          business
+        )
+
+      Repo.update_all(from(k in ApiKey, where: k.id == ^key.id), set: [created_by_id: nil])
+
+      assert ApiKeys.authenticate(raw) == :error
+    end
+
     test "refuses a revoked key, and records who revoked it" do
       owner = owner_fixture()
       {:ok, %{key: key, raw: raw}} = create(%{})

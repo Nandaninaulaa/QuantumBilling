@@ -6,6 +6,7 @@ defmodule QuantumBilling.Accounts do
   require Logger
 
   alias QuantumBilling.Events
+  alias QuantumBilling.ApiKeys
   alias QuantumBilling.Repo
 
   alias QuantumBilling.Accounts.{Invitation, Scope, SignInRequest, User, UserToken, UserNotifier}
@@ -221,13 +222,21 @@ defmodule QuantumBilling.Accounts do
   end
 
   @doc "Gives `user` the role `role` in `business`. Refuses to demote the last owner."
-  def set_role(%Business{} = business, %User{} = user, role) when is_binary(role) do
+  def set_role(%Business{} = business, %User{} = user, role, actor \\ nil) when is_binary(role) do
     Repo.transaction(fn ->
-      # Lock owner memberships for update to serialize concurrent owner changes
+      # Take the business lock first, matching API-key creation's lock order.
+      Repo.one!(
+        from b in Business,
+          where: b.id == ^business.id,
+          lock: "FOR UPDATE"
+      )
+
+      # Lock owner memberships in a stable order to serialize concurrent owner changes
       _owners =
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
             lock: "FOR UPDATE"
         )
 
@@ -243,7 +252,9 @@ defmodule QuantumBilling.Accounts do
             Repo.rollback(:last_owner)
           else
             case change_role(membership, role) do
-              {:ok, updated} -> {updated, Calendars.disconnect_member(business, user.id)}
+              {:ok, updated} ->
+                if role == "staff", do: ApiKeys.revoke_creator_keys(business, user, actor)
+                {updated, Calendars.disconnect_member(business, user.id)}
               {:error, changeset} -> Repo.rollback(changeset)
             end
           end
@@ -265,13 +276,21 @@ defmodule QuantumBilling.Accounts do
   end
 
   @doc "Removes `user` from `business`. Refuses to remove the last owner."
-  def remove_member(%Business{} = business, %User{} = user) do
+  def remove_member(%Business{} = business, %User{} = user, actor \\ nil) do
     Repo.transaction(fn ->
-      # Lock owner memberships for update to serialize concurrent owner removals
+      # Take the business lock first, matching API-key creation's lock order.
+      Repo.one!(
+        from b in Business,
+          where: b.id == ^business.id,
+          lock: "FOR UPDATE"
+      )
+
+      # Lock owner memberships in a stable order to serialize concurrent owner removals
       _owners =
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
+            order_by: [asc: m.id],
             lock: "FOR UPDATE"
         )
 
@@ -285,7 +304,9 @@ defmodule QuantumBilling.Accounts do
           end
 
           case Repo.delete(membership) do
-            {:ok, deleted} -> {deleted, Calendars.disconnect_member(business, user.id)}
+            {:ok, deleted} ->
+              ApiKeys.revoke_creator_keys(business, user, actor)
+              {deleted, Calendars.disconnect_member(business, user.id)}
             {:error, changeset} -> Repo.rollback(changeset)
           end
       end

@@ -11,6 +11,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   alias QuantumBilling.Accounts
   alias QuantumBilling.Audit
+  alias QuantumBilling.ApiKeys
   alias QuantumBilling.Businesses.Membership
   alias QuantumBilling.RateLimiter
 
@@ -39,10 +40,32 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
   defp load_team(socket) do
     business = socket.assigns.current_scope.business
 
+    api_keys_by_creator =
+      business
+      |> ApiKeys.list_keys()
+      |> Enum.reject(& &1.revoked_at)
+      |> Enum.group_by(& &1.created_by_id)
+
     socket
     |> assign(:members, Accounts.list_members(business))
     |> assign(:invitations, Accounts.list_invitations(business))
     |> assign(:owner_count, Accounts.count_owners(business))
+    |> assign(:api_keys_by_creator, api_keys_by_creator)
+  end
+
+  defp api_key_confirmation(message, user, api_keys_by_creator) do
+    keys = Map.get(api_keys_by_creator, user.id, [])
+
+    case keys do
+      [] ->
+        message <> " No unrevoked API keys created by this member need revocation."
+
+      keys ->
+        names = Enum.map_join(keys, ", ", & &1.name)
+        count = length(keys)
+        label = if count == 1, do: "API key", else: "API keys"
+        message <> " This will revoke #{count} #{label}: #{names}."
+    end
   end
 
   def handle_event("invite", %{"invitation" => %{"email" => email, "role" => role}}, socket) do
@@ -176,7 +199,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("set_role", %{"id" => id, "role" => role}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.set_role(socket.assigns.current_scope.business, user, role) do
+      case Accounts.set_role(socket.assigns.current_scope.business, user, role, socket.assigns.current_scope.user) do
         {:ok, _membership} ->
           if old_role != role do
             audit(socket, :member_role_changed, user,
@@ -206,7 +229,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("remove", %{"id" => id}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.remove_member(socket.assigns.current_scope.business, user) do
+      case Accounts.remove_member(socket.assigns.current_scope.business, user, socket.assigns.current_scope.user) do
         {:ok, _membership} ->
           audit(socket, :member_removed, user, details: %{"role" => old_role})
           QuantumBillingWeb.UserAuth.disconnect_user(user)
@@ -468,10 +491,17 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                 <button
                   :if={Membership.owner?(member) and @owner_count > 1}
                   type="button"
+                  id={"demote-member-#{user.id}"}
                   phx-click="set_role"
                   phx-value-id={user.id}
                   phx-value-role="staff"
-                  data-confirm={"Make #{user.email} staff? They will lose access to accounts, credentials and the data export."}
+                  data-confirm={
+                    api_key_confirmation(
+                      "Make #{user.email} staff? They will lose access to accounts, credentials and the data export.",
+                      user,
+                      @api_keys_by_creator
+                    )
+                  }
                   data-confirm-tone="neutral"
                   class="btn btn-xs btn-ghost"
                 >
@@ -491,7 +521,13 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                   id={"remove-member-#{user.id}"}
                   phx-click="remove"
                   phx-value-id={user.id}
-                  data-confirm={"Remove #{user.email} from #{@current_scope.business.name}? Their account and any other businesses stay as they are."}
+                  data-confirm={
+                    api_key_confirmation(
+                      "Remove #{user.email} from #{@current_scope.business.name}? Their account and other businesses stay as they are.",
+                      user,
+                      @api_keys_by_creator
+                    )
+                  }
                   class="btn btn-xs btn-ghost text-error"
                 >
                   Remove

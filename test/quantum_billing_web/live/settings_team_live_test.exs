@@ -10,6 +10,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
   import QuantumBilling.AccountsFixtures
 
   alias QuantumBilling.Accounts
+  alias QuantumBilling.ApiKeys
   alias QuantumBilling.Businesses
 
   setup :register_and_log_in_owner
@@ -187,6 +188,53 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       html = render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
       assert html =~ "is now staff"
       assert role(staff) == "staff"
+    end
+
+    test "offboarding confirmations list unrevoked API keys", %{conn: conn, user: actor} do
+      target = owner_fixture(%{email: "api-owner@example.com"})
+      business = Businesses.default!()
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Inventory sync", "scopes" => ["invoices:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Billing export", "scopes" => ["clients:read"]},
+          target,
+          business
+        )
+
+      {:ok, _} =
+        ApiKeys.create_key(
+          %{"name" => "Current owner key", "scopes" => ["invoices:read"]},
+          actor,
+          business
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+      assert has_element?(
+               view,
+               ~s(#demote-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
+             )
+
+      assert has_element?(
+               view,
+               ~s(#remove-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
+             )
+
+      refute has_element?(
+               view,
+               ~s(#demote-member-#{target.id}[data-confirm*="Current owner key"])
+             )
+
+      refute has_element?(
+               view,
+               ~s(#remove-member-#{target.id}[data-confirm*="Current owner key"])
+             )
     end
 
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
