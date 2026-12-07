@@ -61,7 +61,7 @@ defmodule QuantumBilling.ApiKeys do
         Repo.one!(
           from b in Business,
             where: b.id == ^business.id,
-            lock: "FOR UPDATE"
+            lock: "FOR NO KEY UPDATE"
         )
 
         Repo.all(

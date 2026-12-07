@@ -154,8 +154,9 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
       assert QuantumBilling.Repo.exists?(
-               from l in QuantumBilling.Audit.AuditLog,
+               from(l in QuantumBilling.Audit.AuditLog,
                  where: l.action == "member_role_changed" and l.user_id == ^me.id
+               )
              )
     end
 
@@ -169,8 +170,9 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
       assert QuantumBilling.Repo.exists?(
-               from l in QuantumBilling.Audit.AuditLog,
+               from(l in QuantumBilling.Audit.AuditLog,
                  where: l.action == "member_removed" and l.user_id == ^me.id
+               )
              )
     end
   end
@@ -216,6 +218,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
         )
 
       {:ok, view, _html} = live(conn, ~p"/settings/team")
+
       assert has_element?(
                view,
                ~s(#demote-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])

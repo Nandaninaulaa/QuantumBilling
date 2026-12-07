@@ -228,7 +228,7 @@ defmodule QuantumBilling.Accounts do
       Repo.one!(
         from b in Business,
           where: b.id == ^business.id,
-          lock: "FOR UPDATE"
+          lock: "FOR NO KEY UPDATE"
       )
 
       # Lock owner memberships in a stable order to serialize concurrent owner changes
@@ -255,7 +255,9 @@ defmodule QuantumBilling.Accounts do
               {:ok, updated} ->
                 if role == "staff", do: ApiKeys.revoke_creator_keys(business, user, actor)
                 {updated, Calendars.disconnect_member(business, user.id)}
-              {:error, changeset} -> Repo.rollback(changeset)
+
+              {:error, changeset} ->
+                Repo.rollback(changeset)
             end
           end
 
@@ -282,7 +284,7 @@ defmodule QuantumBilling.Accounts do
       Repo.one!(
         from b in Business,
           where: b.id == ^business.id,
-          lock: "FOR UPDATE"
+          lock: "FOR NO KEY UPDATE"
       )
 
       # Lock owner memberships in a stable order to serialize concurrent owner removals
@@ -307,7 +309,9 @@ defmodule QuantumBilling.Accounts do
             {:ok, deleted} ->
               ApiKeys.revoke_creator_keys(business, user, actor)
               {deleted, Calendars.disconnect_member(business, user.id)}
-            {:error, changeset} -> Repo.rollback(changeset)
+
+            {:error, changeset} ->
+              Repo.rollback(changeset)
           end
       end
     end)

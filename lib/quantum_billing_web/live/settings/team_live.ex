@@ -199,7 +199,12 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("set_role", %{"id" => id, "role" => role}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.set_role(socket.assigns.current_scope.business, user, role, socket.assigns.current_scope.user) do
+      case Accounts.set_role(
+             socket.assigns.current_scope.business,
+             user,
+             role,
+             socket.assigns.current_scope.user
+           ) do
         {:ok, _membership} ->
           if old_role != role do
             audit(socket, :member_role_changed, user,
@@ -229,7 +234,11 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("remove", %{"id" => id}, socket) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
-      case Accounts.remove_member(socket.assigns.current_scope.business, user, socket.assigns.current_scope.user) do
+      case Accounts.remove_member(
+             socket.assigns.current_scope.business,
+             user,
+             socket.assigns.current_scope.user
+           ) do
         {:ok, _membership} ->
           audit(socket, :member_removed, user, details: %{"role" => old_role})
           QuantumBillingWeb.UserAuth.disconnect_user(user)
