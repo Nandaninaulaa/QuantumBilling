@@ -249,6 +249,8 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       view |> element("#confirm-offboarding") |> render_click()
       assert role(target) == "owner"
       assert has_element?(view, "#offboard-keys", "2 API keys: Late, Early")
+      render_click(view, "confirm_offboarding", %{"review" => "expired"})
+      assert role(target) == "owner"
       view |> element("#confirm-offboarding") |> render_click()
       assert role(target) == "staff"
       assert ApiKeys.creator_keys(business, target) == []

@@ -202,11 +202,17 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
   def handle_event("cancel_offboarding", _, socket),
     do: {:noreply, assign(socket, :offboarding, nil)}
 
-  def handle_event("confirm_offboarding", _, socket) do
+  # A delayed click from a previous dialog must not confirm its replacement.
+  def handle_event("confirm_offboarding", %{"review" => token}, socket) do
     case socket.assigns.offboarding do
-      nil -> {:noreply, socket}
-      %{action: :remove, id: id, keys: keys} -> remove_member(socket, id, keys)
-      %{action: :demote, id: id, keys: keys} -> change_role(socket, id, "staff", keys)
+      %{token: ^token, action: :remove, id: id, keys: keys} ->
+        remove_member(socket, id, keys)
+
+      %{token: ^token, action: :demote, id: id, keys: keys} ->
+        change_role(socket, id, "staff", keys)
+
+      _ ->
+        {:noreply, socket}
     end
   end
 
@@ -223,6 +229,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
       %Membership{user: user} ->
         review = %{
+          token: Ecto.UUID.generate(),
           id: id,
           action: action,
           email: user.email,
@@ -663,6 +670,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
               class="btn btn-error"
               id="confirm-offboarding"
               phx-click="confirm_offboarding"
+              phx-value-review={@offboarding.token}
             >
               {if @offboarding.action == :remove, do: "Remove", else: "Make staff"}
             </button>
