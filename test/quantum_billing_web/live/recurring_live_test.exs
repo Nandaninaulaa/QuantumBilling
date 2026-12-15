@@ -66,17 +66,19 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])
     {:ok, view, _html} = live(conn, ~p"/recurring")
 
-    assert view |> element("#recurring-reschedule-#{profile.id}") |> render_click() =~
-             "Change next run date"
+    view |> element("#recurring-reschedule-#{profile.id}") |> render_click()
+    assert has_element?(view, "#recurring-profile-dialog-title", "Change next run date")
 
     assert has_element?(view, "#recurring-schedule-form input[value='2026-02-28']")
     assert has_element?(view, "#recurring-schedule-month-end[checked]")
 
-    assert view
-           |> form("#recurring-schedule-form",
-             recurring_profile: %{next_run_date: "2026-03-15", month_end: "false"}
-           )
-           |> render_submit() =~ "Next run date updated."
+    view
+    |> form("#recurring-schedule-form",
+      recurring_profile: %{next_run_date: "2026-03-15", month_end: "false"}
+    )
+    |> render_submit()
+
+    assert has_element?(view, "#flash-info", "Next run date updated.")
 
     assert has_element?(view, "#profile-#{profile.id}", "2026-03-15")
     refute has_element?(view, "#recurring-schedule-form")

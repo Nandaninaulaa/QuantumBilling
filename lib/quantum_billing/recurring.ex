@@ -193,6 +193,26 @@ defmodule QuantumBilling.Recurring do
   last day of each month, starting at the end of the chosen date's month.
   """
   def reschedule(%RecurringProfile{} = profile, next_run_date, opts \\ []) do
+    Repo.transact(fn ->
+      current =
+        Repo.one(
+          from r in RecurringProfile.kept(), where: r.id == ^profile.id, lock: "FOR UPDATE"
+        )
+
+      if current do
+        reschedule_locked(current, next_run_date, opts)
+      else
+        {:error,
+         Ecto.Changeset.add_error(
+           Ecto.Changeset.change(profile),
+           :next_run_date,
+           "profile no longer exists"
+         )}
+      end
+    end)
+  end
+
+  defp reschedule_locked(profile, next_run_date, opts) do
     changeset =
       RecurringProfile.reschedule_changeset(
         profile,

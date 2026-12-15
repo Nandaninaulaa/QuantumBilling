@@ -20,6 +20,22 @@ defmodule QuantumBilling.RecurringTest do
     client
   end
 
+  test "rescheduling from a stale page saves both the date and billing day" do
+    {:ok, stale} =
+      Recurring.create_profile(%{
+        title: "Monthly",
+        frequency: "Monthly",
+        next_run_date: ~D[2028-01-15],
+        client_id: create_client().id
+      })
+
+    {:ok, _} = Recurring.reschedule(stale, ~D[2028-02-20])
+    assert {:ok, _} = Recurring.reschedule(stale, ~D[2028-01-15])
+    saved = Repo.reload!(stale)
+    assert saved.next_run_date == ~D[2028-01-15]
+    assert saved.billing_day == 15
+  end
+
   test "create_profile/1 and list_profiles/0" do
     client = create_client()
 

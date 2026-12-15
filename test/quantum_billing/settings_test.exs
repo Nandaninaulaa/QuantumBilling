@@ -258,6 +258,22 @@ defmodule QuantumBilling.SettingsTest do
   end
 
   describe "payee authorization and audit" do
+    test "a stale payee form cannot rewind invoice numbering" do
+      scope = owner_scope_fixture()
+      stale = Settings.ensure_organization()
+      next = stale.invoice_next_number + 1
+      assert {:ok, _} = save(%{invoice_next_number: next}, :invoice)
+
+      attrs = %{
+        "invoice_next_number" => to_string(stale.invoice_next_number),
+        "bank_account_number" => "1234567890"
+      }
+
+      assert {:ok, saved} = Settings.update_section(stale, attrs, :invoice, scope: scope)
+      assert saved.invoice_next_number == next
+      assert saved.bank_account_number == "1234567890"
+    end
+
     test "checks current membership when writing bank and UPI details" do
       scope = owner_scope_fixture()
       owner_fixture()

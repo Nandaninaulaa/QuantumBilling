@@ -86,7 +86,7 @@ defmodule QuantumBilling.Settings do
 
     result =
       if changeset.valid? and payee_changed?(changeset) do
-        save_payee_settings(changeset, attrs, section, Keyword.get(opts, :scope))
+        save_payee_settings(changeset, section, Keyword.get(opts, :scope))
       else
         with {:ok, saved} <- save(changeset, section) do
           if Keyword.get(opts, :audit, true), do: audit_section(changeset, section)
@@ -101,13 +101,14 @@ defmodule QuantumBilling.Settings do
     result
   end
 
-  defp save_payee_settings(original, attrs, section, scope) do
+  defp save_payee_settings(original, section, scope) do
     result =
       Repo.transact(fn ->
         if lock_payee_owner(scope) do
           %{id: id} = ensure_organization()
           organization = Repo.one!(from o in Organization, where: o.id == ^id, lock: "FOR UPDATE")
-          changeset = change_organization(organization, attrs, section)
+          # Revalidate only the edits the user made. Other form values may now be stale.
+          changeset = change_organization(organization, original.changes, section)
 
           with {:ok, saved} <- save(changeset, section),
                :ok <- audit_section(changeset, section, user_id: scope.user.id) do
