@@ -681,6 +681,7 @@ defmodule QuantumBilling.Quotations do
         number: quotation.number,
         client_name: quotation.client_name,
         status: quotation.status,
+        currency: quotation.currency,
         grand_total: quotation.grand_total
       }
       |> Map.merge(extra)

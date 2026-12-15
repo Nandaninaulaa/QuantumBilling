@@ -170,6 +170,25 @@ defmodule QuantumBilling.Payments.NoteBalanceTest do
       :ok
     end
 
+    test "editing a linked invoice cancels the old URL and charges the new total" do
+      sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+      assert {:ok, old} = Payments.generate_payment_link(sale)
+      assert_received {:created, %{"amount" => 118_000}}
+      old |> Ecto.Changeset.change(razorpay_payment_link_amount: nil) |> Repo.update!()
+
+      assert {:ok, unchanged} = Invoices.update_invoice(sale, %{"remarks" => "updated"})
+      assert unchanged.razorpay_payment_url == old.razorpay_payment_url
+
+      assert {:ok, edited} =
+               Invoices.update_invoice(sale, %{"items" => %{"0" => bolts("Pcs", "2", "1000")}})
+
+      assert_received {:cancelled, "plink_118000"}
+      refute edited.razorpay_payment_url
+      assert {:ok, fresh} = Payments.generate_payment_link(old)
+      assert_received {:created, %{"amount" => 236_000}}
+      assert fresh.razorpay_payment_link_id != old.razorpay_payment_link_id
+    end
+
     test "a note withdraws the link and cancels it, and the next one asks for the balance" do
       client = Repo.insert!(%Client{name: "Example Buyer"})
       sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{"client_id" => client.id})

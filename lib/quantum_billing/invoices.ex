@@ -23,6 +23,7 @@ defmodule QuantumBilling.Invoices do
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Notifications
   alias QuantumBilling.Paging
+  alias QuantumBilling.Payments
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
   alias QuantumBilling.Settings.DocumentCounter
@@ -670,19 +671,38 @@ defmodule QuantumBilling.Invoices do
   only while the invoice is a draft.
   """
   def update_invoice(%Invoice{} = invoice, attrs) do
-    changeset =
-      invoice
-      |> Repo.preload(:items)
-      |> Invoice.changeset(
-        drop_layout_unless_draft(attrs, invoice),
-        refresh_layout(attrs, invoice)
-      )
-      |> DocumentCounter.keep_numbering_period(:invoice_date)
+    # Serialize with link generation, including edits from a stale browser tab.
+    result =
+      Repo.transact(fn ->
+        current = Repo.one!(from i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE")
 
-    changeset
-    |> Repo.update()
-    |> case do
-      {:ok, invoice} ->
+        changeset =
+          current
+          |> Repo.preload(:items)
+          |> Invoice.changeset(
+            drop_layout_unless_draft(attrs, current),
+            refresh_layout(attrs, current)
+          )
+          |> DocumentCounter.keep_numbering_period(:invoice_date)
+
+        with {:ok, saved} <- Repo.update(changeset) do
+          case retire_edited_link(current, saved) do
+            {:ok, retired} ->
+              {:ok, {retired || saved, changeset}}
+
+            {:error, _} ->
+              {:error,
+               Ecto.Changeset.add_error(
+                 changeset,
+                 :items,
+                 "could not withdraw the previous payment link"
+               )}
+          end
+        end
+      end)
+
+    case result do
+      {:ok, {invoice, changeset}} ->
         broadcast_change(invoice, :invoice_changed)
         Webhooks.publish("invoice.updated", invoice.id)
         audit_update(changeset, invoice)
@@ -690,6 +710,21 @@ defmodule QuantumBilling.Invoices do
 
       {:error, changeset} ->
         {:error, changeset}
+    end
+  end
+
+  defp retire_edited_link(current, saved) do
+    if current.grand_total != saved.grand_total and current.razorpay_payment_url not in [nil, ""] do
+      # Legacy links have no stored amount. Pin their original value before
+      # comparing it with the updated balance, including credit and debit notes.
+      amount = current.razorpay_payment_link_amount || current.grand_total
+
+      with {:ok, linked} <-
+             saved |> Ecto.Changeset.change(razorpay_payment_link_amount: amount) |> Repo.update() do
+        Payments.retire_stale_payment_link(linked, Payments.payable_amount(linked))
+      end
+    else
+      {:ok, nil}
     end
   end
 
@@ -1151,6 +1186,7 @@ defmodule QuantumBilling.Invoices do
       details: %{
         invoice_number: invoice.invoice_number,
         client_name: invoice.client_name,
+        currency: invoice.currency,
         # Whole units, as older entries in the log hold.
         grand_total: div(invoice.grand_total || 0, QuantumBilling.Currency.unit(invoice.currency))
       }

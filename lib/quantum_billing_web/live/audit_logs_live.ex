@@ -667,7 +667,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
             <dl class="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-x-4 gap-y-2 text-sm">
               <%= for {key, value} <- @other_details do %>
                 <dt class="truncate text-base-content/50">{Catalog.field_label(key)}</dt>
-                <dd class="break-words">{format_value(key, value, @currency)}</dd>
+                <dd class="break-words">{format_detail(@log, key, value, @currency)}</dd>
               <% end %>
             </dl>
           </section>
@@ -842,8 +842,31 @@ defmodule QuantumBillingWeb.AuditLogsLive do
 
   defp summary(other), do: plain_value(other)
 
+  # Only these top-level details have historically stored whole units.
+  # Field changes, quotation totals and gateway amounts use minor units.
+  defp format_detail(%{action: action}, field, value, currency)
+       when is_integer(value) and
+              ((action == "payment_received" and field == "amount") or
+                 (action in ["bin_invoice", "restore_invoice", "purge_invoice"] and
+                    field == "grand_total")) do
+    money(value * QuantumBilling.Currency.unit(currency), currency)
+  end
+
+  defp format_detail(%{action: "payment_rejected", details: details}, field, value, currency)
+       when field in ["expected_amount", "received_amount"] do
+    code = details[String.replace_suffix(field, "_amount", "_currency")] || currency
+    format_value(field, value, code)
+  end
+
+  defp format_detail(_log, field, value, currency), do: format_value(field, value, currency)
+
   defp format_value(field, value, currency) when is_integer(value) do
-    if Catalog.money_field?(field), do: money(value, currency), else: Integer.to_string(value)
+    if Catalog.money_field?(field) do
+      decimals = if rem(value, QuantumBilling.Currency.unit(currency)) == 0, do: 0, else: 2
+      money(value, currency, decimals: decimals)
+    else
+      Integer.to_string(value)
+    end
   end
 
   defp format_value(_field, value, _currency), do: plain_value(value)

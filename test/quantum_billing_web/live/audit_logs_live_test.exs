@@ -90,6 +90,26 @@ defmodule QuantumBillingWeb.AuditLogsLiveTest do
     refute has_element?(view, "#audit-clear-filters")
   end
 
+  test "audit amounts retain their units, currencies and fractional digits", %{conn: conn} do
+    for {action, details, amounts} <- [
+          {:payment_received, %{amount: 1000}, ["₹1,000"]},
+          {:bin_invoice, %{grand_total: 1000}, ["₹1,000"]},
+          {:quotation_accepted, %{currency: "INR", accepted_total: 10055}, ["₹100.55"]},
+          {:payment_rejected,
+           %{
+             expected_amount: 10055,
+             expected_currency: "INR",
+             received_amount: 3001,
+             received_currency: "USD"
+           }, ["₹100.55", "$30.01"]}
+        ] do
+      {:ok, log} = Audit.log_event(action, "Invoice", 9, details: details)
+      {:ok, view, _} = live(conn, ~p"/settings/audit-logs")
+      view |> element("#audit-row-#{log.id} button") |> render_click()
+      for amount <- amounts, do: assert(has_element?(view, "#audit-log-drawer dd", amount))
+    end
+  end
+
   test "the drawer shows what changed, with money in rupees and secrets hidden", %{conn: conn} do
     {:ok, log} =
       Audit.log_event(:invoice_updated, "Invoice", 9,

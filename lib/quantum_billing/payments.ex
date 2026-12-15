@@ -470,6 +470,7 @@ defmodule QuantumBilling.Payments do
             [
               details: %{
                 payment_id: payment_id,
+                currency: updated.currency,
                 # Whole units, as older entries in the log hold.
                 amount: div(amount, QuantumBilling.Currency.unit(updated.currency))
               }
