@@ -202,6 +202,26 @@ defmodule QuantumBilling.MemberAccountsTest do
                Accounts.set_initial_password(user_fixture(), %{"password" => "anything at all"})
     end
 
+    test "reset refuses the temporary password without consuming the link", %{user: user} do
+      {token, record} = UserToken.build_email_token(user, "reset_password")
+      Repo.insert!(record)
+      account = Accounts.get_user_by_reset_password_token(token)
+
+      assert {:error, changeset} =
+               Accounts.reset_user_password(account, %{"password" => @temporary})
+
+      assert "must be different from the temporary password" in errors_on(changeset).password
+      retry = Accounts.get_user_by_reset_password_token(token)
+      assert retry.password_change_required
+      assert retry.hashed_password == user.hashed_password
+
+      assert {:ok, {updated, _}} =
+               Accounts.reset_user_password(retry, %{"password" => "my own password"})
+
+      refute updated.password_change_required
+      refute Accounts.get_user_by_reset_password_token(token)
+    end
+
     test "a password reset also clears the flag", %{user: user} do
       assert {:ok, {updated, _}} =
                Accounts.reset_user_password(user, %{"password" => "reset password 1"})

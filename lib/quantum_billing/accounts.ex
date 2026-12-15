@@ -1077,8 +1077,14 @@ defmodule QuantumBilling.Accounts do
   account. A password chosen this way also replaces an owner's temporary one.
   """
   def reset_user_password(%User{} = user, attrs) do
-    user
-    |> User.password_changeset(attrs)
+    changeset =
+      if user.password_change_required do
+        change_initial_password(user, attrs)
+      else
+        User.password_changeset(user, attrs)
+      end
+
+    changeset
     |> User.confirm_changeset()
     |> Ecto.Changeset.put_change(:password_change_required, false)
     |> update_user_and_delete_all_tokens()
