@@ -234,7 +234,8 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
       assert has_element?(view, "#quotation-total-change", "101.00")
       refute has_element?(view, "#confirm-quotation-total")
 
-      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+      view |> form("#invoice-form") |> render_submit()
+      assert has_element?(view, "#confirm-quotation-total", "Save with changed total")
       assert Invoices.list_invoices() == []
 
       # Keep editing closes the prompt but keeps both totals in view.
@@ -243,12 +244,14 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
       assert has_element?(view, "#quotation-total-change", "100.55")
       assert Invoices.list_invoices() == []
 
-      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+      view |> form("#invoice-form") |> render_submit()
+      assert has_element?(view, "#confirm-quotation-total", "Save with changed total")
 
       view |> form("#invoice-form", invoice: %{"remarks" => "Updated"}) |> render_change()
       refute has_element?(view, "#confirm-quotation-total")
 
-      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+      view |> form("#invoice-form") |> render_submit()
+      assert has_element?(view, "#confirm-quotation-total", "Save with changed total")
 
       assert {:error, {:live_redirect, %{to: path}}} =
                view |> element("#confirm-quotation-total") |> render_click()

@@ -9,11 +9,12 @@ defmodule QuantumBilling.Repo.TenantMigrations.AddQuotationRevisions do
       add :accepted_at, :utc_datetime
     end
 
+    # A later restore or bin operation may have changed updated_at.
+    # Legacy acceptance times are unknown.
     execute """
     UPDATE "#{prefix()}".quotations
     SET accepted_revision = revision,
-        accepted_total = grand_total,
-        accepted_at = updated_at
+        accepted_total = grand_total
     WHERE status = 'Accepted'
     """
   end

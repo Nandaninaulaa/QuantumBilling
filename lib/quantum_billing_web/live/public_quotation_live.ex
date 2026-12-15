@@ -184,7 +184,7 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
             <h1 class="text-xl font-bold tracking-tight text-base-content">
               Quotation {@quotation.number}
             </h1>
-            <p class="text-xs text-base-content/60 mt-0.5">
+            <p id="public-quotation-revision" class="text-xs text-base-content/60 mt-0.5">
               Dated {format_date(@quotation.quotation_date)} · Valid until {format_date(
                 @quotation.valid_until
               )} · Revision {@quotation.revision} · Total:

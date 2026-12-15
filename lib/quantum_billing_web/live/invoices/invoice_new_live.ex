@@ -263,7 +263,11 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
          |> assign_form(changeset)}
 
       {:error, {:quotation_total_changed, totals}} ->
-        {:noreply, assign(socket, :pending_quotation_save, %{params: params, totals: totals})}
+        {:noreply,
+         assign(socket,
+           pending_quotation_save: %{params: params, totals: totals},
+           quotation_total_change: totals
+         )}
 
       {:error, :quotation_not_convertible} ->
         quotation = socket.assigns.from_quotation

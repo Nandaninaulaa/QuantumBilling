@@ -116,7 +116,7 @@ defmodule QuantumBillingWeb.PublicQuotationLiveTest do
     view |> element("#public-accept-quotation") |> render_click()
 
     assert has_element?(view, "#public-quotation-error")
-    assert render(view) =~ "Revision 2"
+    assert has_element?(view, "#public-quotation-revision", "Revision 2")
     assert Quotations.get_quotation(quotation.id).status == "Draft"
   end
 
@@ -130,7 +130,7 @@ defmodule QuantumBillingWeb.PublicQuotationLiveTest do
 
     assert updated.revision == quotation.revision + 1
     assert has_element?(view, "#public-quotation-error", "This quotation changed")
-    assert render(view) =~ "Revision 2"
+    assert has_element?(view, "#public-quotation-revision", "Revision 2")
   end
 
   test "an expired quotation can't be answered", %{conn: conn, quotation: quotation} do
