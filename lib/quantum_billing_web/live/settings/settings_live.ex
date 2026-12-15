@@ -60,6 +60,8 @@ defmodule QuantumBillingWeb.SettingsLive do
        chunk_size: 16_000,
        progress: &handle_logo_progress/3
      )
+     |> assign(:backup_preview, nil)
+     |> assign(:backup_bytes, nil)
      |> allow_upload(:backup_file,
        accept: ~w(.json),
        max_entries: 1,
@@ -520,9 +522,25 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   # A restore replaces every record, so the owner is checked again here.
-  def handle_event("restore_backup", _params, socket) do
+  def handle_event("backup_changed", _params, socket) do
     if Scope.owner?(socket.assigns.current_scope) do
-      restore_backup(socket)
+      {:noreply, socket |> assign(:backup_preview, nil) |> assign(:backup_bytes, nil)}
+    else
+      {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
+    end
+  end
+
+  def handle_event("preview_backup", _params, socket) do
+    if Scope.owner?(socket.assigns.current_scope) do
+      preview_backup(socket)
+    else
+      {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
+    end
+  end
+
+  def handle_event("restore_backup", params, socket) do
+    if Scope.owner?(socket.assigns.current_scope) do
+      restore_backup(socket, params["digest"])
     else
       {:noreply, put_flash(socket, :error, "Those settings are limited to account owners.")}
     end
@@ -675,34 +693,65 @@ defmodule QuantumBillingWeb.SettingsLive do
     end
   end
 
-  defp restore_backup(socket) do
+  defp preview_backup(socket) do
     entries =
       consume_uploaded_entries(socket, :backup_file, fn %{path: path}, _entry ->
         {:ok, File.read!(path)}
       end)
 
     case entries do
-      [json_content] ->
-        case QuantumBilling.Backup.restore_json(json_content) do
-          {:ok, counts} ->
-            QuantumBilling.SecurityAlerts.admin_event(
-              socket.assigns.current_scope.business,
-              socket.assigns.current_scope.user,
-              "restored a backup into the business"
-            )
+      [bytes] ->
+        case QuantumBilling.Backup.preview_json(bytes) do
+          {:ok, plan} ->
+            {:noreply, socket |> assign(:backup_preview, plan) |> assign(:backup_bytes, bytes)}
 
+          {:error, {:invalid_backup, diagnostics}} ->
             {:noreply,
              socket
-             |> put_flash(:info, "Restored #{restored_summary(counts)}.")
-             |> assign_organization(Settings.get_organization())
-             |> assign_form(socket.assigns.section)}
+             |> assign(:backup_preview, nil)
+             |> assign(:backup_bytes, nil)
+             |> put_flash(:error, "Backup preview found: #{Enum.join(diagnostics, "; ")}")}
 
           {:error, reason} ->
-            {:noreply, put_flash(socket, :error, "Restore failed: #{reason}")}
+            {:noreply,
+             socket
+             |> assign(:backup_preview, nil)
+             |> assign(:backup_bytes, nil)
+             |> put_flash(:error, "Backup preview failed: #{reason}")}
         end
 
       [] ->
-        {:noreply, put_flash(socket, :error, "Please upload a valid JSON backup file first.")}
+        {:noreply, put_flash(socket, :error, "Choose a backup file to preview first.")}
+    end
+  end
+
+  defp restore_backup(socket, digest) do
+    with %{digest: ^digest} <- socket.assigns.backup_preview,
+         bytes when is_binary(bytes) <- socket.assigns.backup_bytes,
+         {:ok, counts} <- QuantumBilling.Backup.restore_confirmed_json(bytes, digest) do
+      QuantumBilling.SecurityAlerts.admin_event(
+        socket.assigns.current_scope.business,
+        socket.assigns.current_scope.user,
+        "restored a backup into the business"
+      )
+
+      {:noreply,
+       socket
+       |> assign(:backup_preview, nil)
+       |> assign(:backup_bytes, nil)
+       |> put_flash(:info, "Restored #{restored_summary(counts)}.")
+       |> assign_organization(Settings.get_organization())
+       |> assign_form(socket.assigns.section)}
+    else
+      {:error, reason} ->
+        {:noreply,
+         socket
+         |> assign(:backup_preview, nil)
+         |> assign(:backup_bytes, nil)
+         |> put_flash(:error, "Restore failed: #{reason}")}
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Preview this exact backup before restoring.")}
     end
   end
 
@@ -1217,6 +1266,20 @@ defmodule QuantumBillingWeb.SettingsLive do
   # The settings as typed so far, for the live number preview.
   defp numbering(form), do: Ecto.Changeset.apply_changes(form.source)
 
+  @numbering_series [
+    {"invoice", :invoice_prefix},
+    {"credit note", :credit_note_prefix},
+    {"debit note", :debit_note_prefix},
+    {"quotation", :quotation_prefix}
+  ]
+
+  # The series whose prefix has no financial-year token, so never restart.
+  defp fixed_series(organization) do
+    for {label, field} <- @numbering_series,
+        not Settings.yearly_prefix?(Map.get(organization, field)),
+        do: label
+  end
+
   defp logo_upload(assigns) do
     ~H"""
     <form id="company-logo-upload" phx-change="validate_logo" aria-live="polite">
@@ -1576,31 +1639,50 @@ defmodule QuantumBillingWeb.SettingsLive do
           <div>
             <dt class="text-xs text-base-content/50">Invoice</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_invoice_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "invoice")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Credit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Credit")}
+              {Settings.numbering_preview(numbering(@form), "credit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Debit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Debit")}
+              {Settings.numbering_preview(numbering(@form), "debit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Quotation</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_quotation_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "quotation")}
             </dd>
           </div>
         </dl>
 
         <p class="mt-2 text-xs text-base-content/50">
           GST allows up to 16 characters: letters, numbers, - and /.
+          Use <code>{"{FY}"}</code>
+          for 25-26, <code>{"{FYYY}"}</code>
+          for 2025-26, <code>{"{YY}"}</code>
+          for the document's two-digit year, or <code>{"{MM}"}</code>
+          for its month. Only a financial-year token resets the series on 1 April.
+          With one, Next number is the next number in the current financial year.
+        </p>
+
+        <p
+          :if={fixed_series(numbering(@form)) != []}
+          id="settings-number-no-reset"
+          class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0 text-warning" />
+          <span>
+            {fixed_series(numbering(@form)) |> Enum.join(", ") |> String.capitalize()} numbers never restart. Add
+            <code>{"{FY}"}</code>
+            to a prefix to start a new series each 1 April.
+          </span>
         </p>
       </div>
 
@@ -2244,7 +2326,12 @@ defmodule QuantumBillingWeb.SettingsLive do
           Upload a previously generated QuantumBilling JSON backup file to restore system state.
         </p>
 
-        <form id="restore-form" phx-submit="restore_backup" class="mt-4 space-y-3">
+        <form
+          id="restore-form"
+          phx-submit="preview_backup"
+          phx-change="backup_changed"
+          class="mt-4 space-y-3"
+        >
           <div class="flex items-center gap-3">
             <label class={[secondary_button_class(), "cursor-pointer"]}>
               <.icon name="hero-arrow-up-tray" class="size-4" /> Choose Backup File
@@ -2276,13 +2363,42 @@ defmodule QuantumBillingWeb.SettingsLive do
 
           <button
             type="submit"
-            phx-disable-with="Restoring…"
+            phx-disable-with="Previewing…"
             disabled={@uploads.backup_file.entries == []}
             class={[action_button_class(), "disabled:opacity-50"]}
           >
-            <.icon name="hero-arrow-path" class="size-4" /> Execute Restore
+            <.icon name="hero-magnifying-glass" class="size-4" /> Preview Restore
           </button>
         </form>
+        <div
+          :if={@backup_preview}
+          id="backup-preview"
+          class="mt-4 rounded-lg border border-base-300 p-4"
+        >
+          <h4 class="font-semibold">Restore preflight</h4>
+          <p class="text-xs">
+            Version {@backup_preview.source_version}; SHA-256 {@backup_preview.digest}
+          </p>
+          <p class="text-xs">Users, sessions and credentials stay local to this installation.</p>
+          <ul :if={@backup_preview.diagnostics != []} class="mt-2 text-xs text-warning">
+            <li :for={diagnostic <- @backup_preview.diagnostics}>{diagnostic}</li>
+          </ul>
+          <ul class="mt-2 text-xs">
+            <li :for={{section, incoming} <- @backup_preview.incoming}>
+              {section}: {incoming} incoming, {@backup_preview.replaced[section]} existing replaced
+            </li>
+          </ul>
+          <button
+            id="confirm-restore"
+            type="button"
+            phx-click="restore_backup"
+            phx-value-digest={@backup_preview.digest}
+            data-confirm="Replace this business's data with the previewed backup?"
+            class={action_button_class()}
+          >
+            Confirm Restore
+          </button>
+        </div>
       </div>
     </div>
     """

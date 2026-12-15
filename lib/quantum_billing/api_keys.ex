@@ -121,15 +121,27 @@ defmodule QuantumBilling.ApiKeys do
     end
   end
 
+  @doc "Unrevoked key ids and names for one member's offboarding confirmation."
+  def creator_keys(business, user) do
+    from(k in creator_query(business, user), select: {k.id, k.name}) |> Repo.all()
+  end
+
+  defp creator_query(%Business{id: business_id}, %User{id: user_id}) do
+    from k in ApiKey,
+      where: k.business_id == ^business_id and k.created_by_id == ^user_id,
+      where: is_nil(k.revoked_at),
+      order_by: [desc: k.id]
+  end
+
   @doc "Revokes a creator's keys for one business; call inside the membership transaction."
-  def revoke_creator_keys(%Business{id: business_id}, %User{id: user_id}, actor) do
-    keys =
-      Repo.all(
-        from k in ApiKey,
-          where: k.business_id == ^business_id and k.created_by_id == ^user_id,
-          where: is_nil(k.revoked_at),
-          lock: "FOR UPDATE"
-      )
+  def revoke_creator_keys(business, user, actor, expected_keys) do
+    keys = Repo.all(from k in creator_query(business, user), lock: "FOR UPDATE")
+
+    # Issuance also locks the business. Compare after taking the locks so a
+    # stale confirmation rolls back the membership change and all revocations.
+    if expected_keys != nil and expected_keys != Enum.map(keys, &{&1.id, &1.name}) do
+      Repo.rollback(:keys_changed)
+    end
 
     Enum.each(keys, fn key ->
       {:ok, _revoked} = key |> ApiKey.revoke_changeset() |> Repo.update()

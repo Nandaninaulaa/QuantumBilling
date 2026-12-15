@@ -25,7 +25,11 @@ defmodule QuantumBillingWeb.API.TenancyTest do
 
   defp in_business(business, fun), do: Repo.with_business(business, fun)
 
-  test "the same id in another business is not reachable", %{first: first, other: other} do
+  test "the same id in another business is not reachable", %{
+    first: first,
+    other: other,
+    owner: other_owner
+  } do
     mine = in_business(first, fn -> invoice_fixture(%{client_name: "First Firm Customer"}) end)
 
     theirs =
@@ -36,7 +40,7 @@ defmodule QuantumBillingWeb.API.TenancyTest do
     assert theirs.id == mine.id
 
     {raw_first, _} = api_key_fixture(["invoices:read"], %{business: first})
-    {raw_other, _} = api_key_fixture(["invoices:read"], %{business: other})
+    {raw_other, _} = api_key_fixture(["invoices:read"], %{business: other, owner: other_owner})
 
     first_view = raw_first |> api_conn() |> get(~p"/api/v1/invoices/#{mine.id}")
     other_view = raw_other |> api_conn() |> get(~p"/api/v1/invoices/#{mine.id}")
@@ -45,20 +49,20 @@ defmodule QuantumBillingWeb.API.TenancyTest do
     assert json_response(other_view, 200)["data"]["client"]["name"] == "Second Firm Customer"
   end
 
-  test "lists hold only the key's business", %{first: first, other: other} do
+  test "lists hold only the key's business", %{first: first, other: other, owner: other_owner} do
     in_business(first, fn -> invoice_fixture(%{client_name: "Only In First"}) end)
     in_business(other, fn -> invoice_fixture(%{client_name: "Only In Other"}) end)
 
-    {raw, _} = api_key_fixture(["invoices:read"], %{business: other})
+    {raw, _} = api_key_fixture(["invoices:read"], %{business: other, owner: other_owner})
     body = raw |> api_conn() |> get(~p"/api/v1/invoices?per_page=100") |> Map.get(:resp_body)
 
     assert body =~ "Only In Other"
     refute body =~ "Only In First"
   end
 
-  test "a write lands in the key's business", %{first: first, other: other} do
+  test "a write lands in the key's business", %{first: first, other: other, owner: other_owner} do
     client = in_business(other, fn -> client_fixture() end)
-    {raw, _} = api_key_fixture(["invoices:write"], %{business: other})
+    {raw, _} = api_key_fixture(["invoices:write"], %{business: other, owner: other_owner})
 
     before_first = in_business(first, fn -> Repo.aggregate(Invoice, :count) end)
 
@@ -86,9 +90,13 @@ defmodule QuantumBillingWeb.API.TenancyTest do
            end)
   end
 
-  test "a client id from another business is refused", %{first: first, other: other} do
+  test "a client id from another business is refused", %{
+    first: first,
+    other: other,
+    owner: other_owner
+  } do
     foreign = in_business(first, fn -> client_fixture(%{"name" => "First's Customer"}) end)
-    {raw, _} = api_key_fixture(["invoices:write"], %{business: other})
+    {raw, _} = api_key_fixture(["invoices:write"], %{business: other, owner: other_owner})
 
     # Nothing in business 2 has this id unless it happens to; make sure it doesn't.
     in_business(other, fn -> Repo.delete_all(QuantumBilling.Clients.Client) end)
@@ -106,9 +114,14 @@ defmodule QuantumBillingWeb.API.TenancyTest do
     assert %{"client_id" => [_]} = json_response(conn, 422)["error"]["fields"]
   end
 
-  test "the payment link names the key's business", %{other: other} do
+  test "the payment link names the key's business", %{other: other, owner: other_owner} do
     invoice = in_business(other, fn -> invoice_fixture() end)
-    {raw, _} = api_key_fixture(["invoices:read", "invoices:payment_links"], %{business: other})
+
+    {raw, _} =
+      api_key_fixture(["invoices:read", "invoices:payment_links"], %{
+        business: other,
+        owner: other_owner
+      })
 
     conn = raw |> api_conn() |> get(~p"/api/v1/invoices/#{invoice.id}")
 
@@ -128,12 +141,13 @@ defmodule QuantumBillingWeb.API.TenancyTest do
   describe "the keys page" do
     test "an owner sees and revokes only their own business's keys", %{
       conn: conn,
+      owner: other_owner,
       other: other
     } do
       owner = QuantumBilling.AccountsFixtures.owner_fixture()
       conn = log_in_user(conn, owner)
 
-      {_raw, theirs} = api_key_fixture(["invoices:read"], %{business: other})
+      {_raw, theirs} = api_key_fixture(["invoices:read"], %{business: other, owner: other_owner})
       {_raw, mine} = api_key_fixture(["invoices:read"], %{owner: owner})
 
       {:ok, view, html} = live(conn, ~p"/settings/api-keys")

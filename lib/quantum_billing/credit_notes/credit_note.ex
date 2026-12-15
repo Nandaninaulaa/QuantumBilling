@@ -15,12 +15,16 @@ defmodule QuantumBilling.CreditNotes.CreditNote do
   schema "credit_notes" do
     # Both set by `CreditNotes` from the business's series and timezone; never cast.
     field :note_number, :string
+    field :numbering_period, :string
     field :note_date, :date
     field :note_type, :string, default: "Credit"
     field :reason, :string
     # Minor units of the invoice's currency; parsed by Money.cast_amount/4.
     field :subtotal, :integer, default: 0
     field :tax_total, :integer, default: 0
+    # The invoice's tax heads and reverse-charge flag when the note was issued,
+    # so a later invoice edit cannot change the note's printed tax lines.
+    field :tax_snapshot, :map
     # On a note against a GST reverse-charge invoice: its share of the tax the
     # recipient pays. Like the invoice, the note charges none (tax_total 0).
     field :rc_tax_amount, :integer, default: 0
@@ -56,7 +60,7 @@ defmodule QuantumBilling.CreditNotes.CreditNote do
     |> Money.cast_amount(attrs, :subtotal, currency)
     |> Money.cast_amount(attrs, :tax_total, currency)
     |> Money.cast_amount(attrs, :grand_total, currency)
-    |> change(Map.take(trusted, [:note_number, :note_date]))
+    |> change(Map.take(trusted, [:note_number, :note_date, :numbering_period]))
     |> validate_required([
       :note_number,
       :note_date,

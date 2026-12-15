@@ -20,9 +20,6 @@ defmodule QuantumBilling.Compliance do
 
   @max_id 9_223_372_036_854_775_807
 
-  # Fixed offsets for the timezones on offer (none use daylight saving).
-  @utc_offsets %{"Asia/Kolkata" => 19_800, "Asia/Riyadh" => 10_800}
-
   @monthly [
     {"GSTR-1", "Monthly Return", :returns, 11},
     {"GSTR-3B", "Monthly Return", :returns, 20}
@@ -646,9 +643,15 @@ defmodule QuantumBilling.Compliance do
   def document_number_valid?(_number), do: false
 
   @doc "Today's date in the current business's time zone. Falls back to UTC without a business."
-  def local_date do
+  def local_date, do: local_date(now())
+
+  @doc """
+  The current time in UTC. Tests freeze it with the `:compliance_clock` config,
+  a zero-arity function returning a `DateTime`.
+  """
+  def now do
     clock = Application.get_env(:quantum_billing, :compliance_clock, &DateTime.utc_now/0)
-    local_date(clock.())
+    clock.()
   end
 
   @doc "The business-local date at `now`, using an explicit time zone if supplied."
@@ -656,17 +659,37 @@ defmodule QuantumBilling.Compliance do
     now |> local_time(timezone) |> NaiveDateTime.to_date()
   end
 
-  @doc "`now` as wall-clock time where the business is."
+  @doc "`now` as wall-clock time where the business is, daylight saving included."
   def local_time(%DateTime{} = now, timezone \\ nil) do
-    offset = utc_offset(timezone || organization_timezone())
-
-    now
-    |> DateTime.add(offset, :second)
-    |> DateTime.to_naive()
+    now |> in_zone(timezone || organization_timezone()) |> DateTime.to_naive()
   end
 
-  @doc "Seconds `timezone` is ahead of UTC. Unknown zones count as UTC."
-  def utc_offset(timezone), do: Map.get(@utc_offsets, timezone, 0)
+  @doc "`now` shifted into `timezone`. A missing or unknown zone counts as UTC."
+  def in_zone(%DateTime{} = now, timezone) when is_binary(timezone) do
+    case DateTime.shift_zone(now, timezone) do
+      {:ok, local} -> local
+      {:error, _unknown} -> DateTime.shift_zone!(now, "Etc/UTC")
+    end
+  end
+
+  def in_zone(%DateTime{} = now, _timezone), do: DateTime.shift_zone!(now, "Etc/UTC")
+
+  @doc """
+  The UTC time at which the clocks in `timezone` show `local`. In the hour
+  repeated when clocks go back the first one counts; in the hour skipped when
+  they go forward, the moment they go forward. Unknown zones count as UTC.
+  """
+  def from_local(%NaiveDateTime{} = local, timezone) do
+    zoned =
+      case DateTime.from_naive(local, timezone) do
+        {:ok, at} -> at
+        {:ambiguous, first, _second} -> first
+        {:gap, _before, just_after} -> just_after
+        {:error, _unknown} -> DateTime.from_naive!(local, "Etc/UTC")
+      end
+
+    DateTime.shift_zone!(zoned, "Etc/UTC")
+  end
 
   defp organization_timezone do
     if Repo.business(), do: QuantumBilling.Settings.get_organization().timezone

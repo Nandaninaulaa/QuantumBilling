@@ -150,6 +150,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       render_click(view, "set_role", %{"id" => to_string(other.id), "role" => "staff"})
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
@@ -166,6 +167,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       render_click(view, "remove", %{"id" => to_string(other.id)})
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert_receive %Phoenix.Socket.Broadcast{event: "disconnect"}
 
@@ -187,7 +189,8 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert html =~ "is now owner"
       assert role(staff) == "owner"
 
-      html = render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
+      render_click(view, "set_role", %{"id" => to_string(staff.id), "role" => "staff"})
+      html = view |> element("#confirm-offboarding") |> render_click()
       assert html =~ "is now staff"
       assert role(staff) == "staff"
     end
@@ -219,25 +222,36 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
 
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
-      assert has_element?(
-               view,
-               ~s(#demote-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
-             )
+      for action <- ["demote", "remove"] do
+        view |> element("##{action}-member-#{target.id}") |> render_click()
+        assert has_element?(view, "#offboard-keys", "2 API keys: Billing export, Inventory sync.")
+        refute has_element?(view, "#offboard-keys", "Current owner key")
+        view |> element("#cancel-offboarding") |> render_click()
+        refute has_element?(view, "#offboard-dialog")
+      end
+    end
 
-      assert has_element?(
-               view,
-               ~s(#remove-member-#{target.id}[data-confirm*="2 API keys: Billing export, Inventory sync."])
-             )
+    test "keys are refreshed on open and a changed list requires another confirmation", %{
+      conn: conn
+    } do
+      target = owner_fixture()
+      business = Businesses.default!()
+      {:ok, view, _} = live(conn, ~p"/settings/team")
 
-      refute has_element?(
-               view,
-               ~s(#demote-member-#{target.id}[data-confirm*="Current owner key"])
-             )
+      create = fn name ->
+        ApiKeys.create_key(%{"name" => name, "scopes" => ["clients:read"]}, target, business)
+      end
 
-      refute has_element?(
-               view,
-               ~s(#remove-member-#{target.id}[data-confirm*="Current owner key"])
-             )
+      {:ok, _} = create.("Early")
+      view |> element("#demote-member-#{target.id}") |> render_click()
+      assert has_element?(view, "#offboard-keys", "1 API key: Early")
+      {:ok, _} = create.("Late")
+      view |> element("#confirm-offboarding") |> render_click()
+      assert role(target) == "owner"
+      assert has_element?(view, "#offboard-keys", "2 API keys: Late, Early")
+      view |> element("#confirm-offboarding") |> render_click()
+      assert role(target) == "staff"
+      assert ApiKeys.creator_keys(business, target) == []
     end
 
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
@@ -261,6 +275,7 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
       view |> element("#remove-member-#{staff.id}") |> render_click()
+      view |> element("#confirm-offboarding") |> render_click()
 
       assert role(staff) == nil
       refute has_element?(view, "#remove-member-#{staff.id}")

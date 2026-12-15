@@ -40,31 +40,23 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
   defp load_team(socket) do
     business = socket.assigns.current_scope.business
 
-    api_keys_by_creator =
-      business
-      |> ApiKeys.list_keys()
-      |> Enum.reject(& &1.revoked_at)
-      |> Enum.group_by(& &1.created_by_id)
-
     socket
     |> assign(:members, Accounts.list_members(business))
     |> assign(:invitations, Accounts.list_invitations(business))
     |> assign(:owner_count, Accounts.count_owners(business))
-    |> assign(:api_keys_by_creator, api_keys_by_creator)
+    |> assign(:offboarding, nil)
   end
 
-  defp api_key_confirmation(message, user, api_keys_by_creator) do
-    keys = Map.get(api_keys_by_creator, user.id, [])
-
+  defp api_key_confirmation(keys) do
     case keys do
       [] ->
-        message <> " No unrevoked API keys created by this member need revocation."
+        "No unrevoked API keys created by this member need revocation."
 
       keys ->
-        names = Enum.map_join(keys, ", ", & &1.name)
+        names = Enum.map_join(keys, ", ", &elem(&1, 1))
         count = length(keys)
         label = if count == 1, do: "API key", else: "API keys"
-        message <> " This will revoke #{count} #{label}: #{names}."
+        "This will revoke #{count} #{label}: #{names}."
     end
   end
 
@@ -197,13 +189,64 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
     end
   end
 
-  def handle_event("set_role", %{"id" => id, "role" => role}, socket) do
+  def handle_event("set_role", %{"id" => id, "role" => "owner"}, socket) do
+    change_role(socket, id, "owner", nil)
+  end
+
+  def handle_event("set_role", %{"id" => id, "role" => "staff"}, socket),
+    do: review_offboarding(socket, id, :demote)
+
+  def handle_event("remove", %{"id" => id}, socket),
+    do: review_offboarding(socket, id, :remove)
+
+  def handle_event("cancel_offboarding", _, socket),
+    do: {:noreply, assign(socket, :offboarding, nil)}
+
+  def handle_event("confirm_offboarding", _, socket) do
+    case socket.assigns.offboarding do
+      nil -> {:noreply, socket}
+      %{action: :remove, id: id, keys: keys} -> remove_member(socket, id, keys)
+      %{action: :demote, id: id, keys: keys} -> change_role(socket, id, "staff", keys)
+    end
+  end
+
+  defp review_offboarding(socket, id, action) do
+    socket = load_team(socket)
+    business = socket.assigns.current_scope.business
+
+    case find_member(socket, id) do
+      nil ->
+        {:noreply, socket}
+
+      %Membership{role: "owner"} when socket.assigns.owner_count == 1 ->
+        {:noreply, put_flash(socket, :error, @last_owner_message)}
+
+      %Membership{user: user} ->
+        review = %{
+          id: id,
+          action: action,
+          email: user.email,
+          keys: ApiKeys.creator_keys(business, user)
+        }
+
+        {:noreply, assign(socket, :offboarding, review)}
+    end
+  end
+
+  defp review_changed_keys(socket, id, action) do
+    socket
+    |> put_flash(:error, "API keys changed. Review the updated list and confirm again.")
+    |> review_offboarding(id, action)
+  end
+
+  defp change_role(socket, id, role, keys) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
       case Accounts.set_role(
              socket.assigns.current_scope.business,
              user,
              role,
-             socket.assigns.current_scope.user
+             socket.assigns.current_scope.user,
+             keys
            ) do
         {:ok, _membership} ->
           if old_role != role do
@@ -220,8 +263,11 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
            |> put_flash(:info, "#{user.email} is now #{role}.")
            |> load_team()}
 
+        {:error, :keys_changed} ->
+          review_changed_keys(socket, id, :demote)
+
         {:error, :last_owner} ->
-          {:noreply, put_flash(socket, :error, @last_owner_message)}
+          {:noreply, put_flash(load_team(socket), :error, @last_owner_message)}
 
         {:error, _reason} ->
           {:noreply,
@@ -232,12 +278,13 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
     end
   end
 
-  def handle_event("remove", %{"id" => id}, socket) do
+  defp remove_member(socket, id, keys) do
     with %Membership{user: user, role: old_role} <- find_member(socket, id) do
       case Accounts.remove_member(
              socket.assigns.current_scope.business,
              user,
-             socket.assigns.current_scope.user
+             socket.assigns.current_scope.user,
+             keys
            ) do
         {:ok, _membership} ->
           audit(socket, :member_removed, user, details: %{"role" => old_role})
@@ -249,7 +296,10 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
            |> load_team()}
 
         {:error, :last_owner} ->
-          {:noreply, put_flash(socket, :error, @last_owner_message)}
+          {:noreply, put_flash(load_team(socket), :error, @last_owner_message)}
+
+        {:error, :keys_changed} ->
+          review_changed_keys(socket, id, :remove)
 
         {:error, _reason} ->
           {:noreply, load_team(socket)}
@@ -504,14 +554,6 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                   phx-click="set_role"
                   phx-value-id={user.id}
                   phx-value-role="staff"
-                  data-confirm={
-                    api_key_confirmation(
-                      "Make #{user.email} staff? They will lose access to accounts, credentials and the data export.",
-                      user,
-                      @api_keys_by_creator
-                    )
-                  }
-                  data-confirm-tone="neutral"
                   class="btn btn-xs btn-ghost"
                 >
                   Make staff
@@ -530,13 +572,6 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
                   id={"remove-member-#{user.id}"}
                   phx-click="remove"
                   phx-value-id={user.id}
-                  data-confirm={
-                    api_key_confirmation(
-                      "Remove #{user.email} from #{@current_scope.business.name}? Their account and other businesses stay as they are.",
-                      user,
-                      @api_keys_by_creator
-                    )
-                  }
                   class="btn btn-xs btn-ghost text-error"
                 >
                   Remove
@@ -600,6 +635,40 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
           </tbody>
         </table>
       </.card>
+      <div
+        :if={@offboarding}
+        class="modal modal-open"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="offboard-title"
+        phx-window-keydown="cancel_offboarding"
+        phx-key="Escape"
+      >
+        <.focus_wrap id="offboard-dialog" class="modal-box">
+          <h3 id="offboard-title" class="font-bold">
+            {if @offboarding.action == :remove,
+              do: "Remove #{@offboarding.email} from #{@current_scope.business.name}?",
+              else: "Make #{@offboarding.email} staff?"}
+          </h3>
+          <p class="mt-2">
+            {if @offboarding.action == :remove,
+              do: "Their account and other businesses stay as they are.",
+              else: "They will lose access to accounts, credentials and the data export."}
+          </p>
+          <p id="offboard-keys" class="mt-2 break-words">{api_key_confirmation(@offboarding.keys)}</p>
+          <div class="modal-action">
+            <button type="button" class="btn" id="cancel-offboarding" phx-click="cancel_offboarding">Cancel</button>
+            <button
+              type="button"
+              class="btn btn-error"
+              id="confirm-offboarding"
+              phx-click="confirm_offboarding"
+            >
+              {if @offboarding.action == :remove, do: "Remove", else: "Make staff"}
+            </button>
+          </div>
+        </.focus_wrap>
+      </div>
     </Layouts.app>
     """
   end

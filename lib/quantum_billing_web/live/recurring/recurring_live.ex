@@ -8,6 +8,7 @@ defmodule QuantumBillingWeb.RecurringLive do
   alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Recurring
+  alias QuantumBilling.Recurring.RecurringProfile
 
   @per_page 10
 
@@ -26,6 +27,23 @@ defmodule QuantumBillingWeb.RecurringLive do
      |> assign(:editing_profile_id, nil)
      |> load_profiles()}
   end
+
+  defp status_message(profile, %{status: "Active", next_run_date: next}) do
+    cond do
+      RecurringProfile.auto_paused?(profile) and not Date.after?(next, Compliance.local_date()) ->
+        "Profile reactivated. The cycle due on #{Calendar.strftime(next, "%d %b %Y")} " <>
+          "was never billed; the next run, or Run Pending Now, bills it."
+
+      profile.next_run_date != next ->
+        "Profile reactivated. Billing resumes on #{Calendar.strftime(next, "%d %b %Y")}; " <>
+          "the cycles missed while it was paused were skipped."
+
+      true ->
+        "Profile status updated to Active."
+    end
+  end
+
+  defp status_message(_profile, %{status: status}), do: "Profile status updated to #{status}."
 
   defp load_profiles(socket) do
     %{rows: rows, page: page, has_next?: has_next} =
@@ -97,7 +115,9 @@ defmodule QuantumBillingWeb.RecurringLive do
         {:noreply,
          assign(socket,
            editing_profile_id: profile.id,
-           form: to_form(Recurring.change_profile(profile)),
+           # A billing day of 31 is always the month's last day.
+           form:
+             to_form(Recurring.change_profile(%{profile | month_end: profile.billing_day == 31})),
            show_modal: true
          )}
     end
@@ -105,12 +125,14 @@ defmodule QuantumBillingWeb.RecurringLive do
 
   def handle_event(
         "reschedule",
-        %{"recurring_profile" => %{"next_run_date" => date}},
+        %{"recurring_profile" => %{"next_run_date" => date} = params},
         %{assigns: %{editing_profile_id: id}} = socket
       )
       when is_integer(id) do
+    month_end = params["month_end"] == "true"
+
     with %{} = profile <- Recurring.get_profile(id),
-         {:ok, _profile} <- Recurring.reschedule(profile, date) do
+         {:ok, _profile} <- Recurring.reschedule(profile, date, month_end: month_end) do
       {:noreply,
        socket
        |> put_flash(:info, "Next run date updated.")
@@ -127,10 +149,10 @@ defmodule QuantumBillingWeb.RecurringLive do
   def handle_event("toggle_status", %{"id" => id}, socket) do
     with %{} = profile <- Recurring.get_profile(id),
          new_status = if(profile.status == "Active", do: "Paused", else: "Active"),
-         {:ok, _updated} <- Recurring.update_profile(profile, %{status: new_status}) do
+         {:ok, updated} <- Recurring.update_profile(profile, %{status: new_status}) do
       {:noreply,
        socket
-       |> put_flash(:info, "Profile status updated to #{new_status}.")
+       |> put_flash(:info, status_message(profile, updated))
        |> load_profiles()}
     else
       nil ->
@@ -151,12 +173,48 @@ defmodule QuantumBillingWeb.RecurringLive do
 
   def handle_event("run_now", _params, socket) do
     results = Recurring.process_due_profiles()
-    count = length(results)
 
-    {:noreply,
-     socket
-     |> put_flash(:info, "Processed #{count} due recurring invoice(s)!")
-     |> load_profiles()}
+    {succeeded, failed, skipped} =
+      Enum.reduce(results, {0, 0, 0}, fn
+        {:ok, _}, {s, f, sk} -> {s + 1, f, sk}
+        {:error, _}, {s, f, sk} -> {s, f + 1, sk}
+        {:skip, _}, {s, f, sk} -> {s, f, sk + 1}
+      end)
+
+    socket =
+      cond do
+        results == [] ->
+          put_flash(socket, :info, "No recurring profiles were due to run.")
+
+        failed > 0 and succeeded > 0 ->
+          put_flash(
+            socket,
+            :error,
+            "Generated #{succeeded} invoice(s), #{failed} profile(s) failed" <>
+              if(skipped > 0, do: ", and #{skipped} skipped.", else: ".")
+          )
+
+        failed > 0 and succeeded == 0 ->
+          put_flash(
+            socket,
+            :error,
+            "Failed to process #{failed} profile(s)." <>
+              if(skipped > 0, do: " Skipped #{skipped} profile(s).", else: "")
+          )
+
+        succeeded == 0 and skipped > 0 ->
+          put_flash(socket, :info, "Skipped #{skipped} due recurring profile(s).")
+
+        true ->
+          put_flash(
+            socket,
+            :info,
+            "Processed #{succeeded} due recurring invoice(s)!" <>
+              if(skipped > 0, do: " Skipped #{skipped} profile(s).", else: "")
+          )
+      end
+
+    {:noreply, socket |> load_profiles()}
   end
 
   def handle_event("delete", %{"id" => id}, socket) do
@@ -277,13 +335,48 @@ defmodule QuantumBillingWeb.RecurringLive do
                   </span>
                 </td>
                 <td>
-                  <span class={
-                    if p.status == "Active",
-                      do: "badge badge-success text-xs",
-                      else: "badge badge-warning text-xs"
-                  }>
-                    {p.status}
-                  </span>
+                  <%= cond do %>
+                    <% RecurringProfile.auto_paused?(p) -> %>
+                      <div class="flex flex-col gap-0.5">
+                        <span
+                          id={"recurring-status-#{p.id}"}
+                          class="badge badge-error text-xs gap-1 font-semibold"
+                          title={"Auto-paused after #{p.consecutive_failures} failures: #{p.last_failure_reason}"}
+                        >
+                          <.icon name="hero-exclamation-triangle" class="size-3" />
+                          Paused (Circuit Breaker)
+                        </span>
+                        <span
+                          :if={p.last_failure_reason}
+                          class="text-[10px] text-error/80 truncate max-w-[160px]"
+                          title={p.last_failure_reason}
+                        >
+                          {p.last_failure_reason}
+                        </span>
+                      </div>
+                    <% p.status == "Active" and (p.consecutive_failures || 0) > 0 -> %>
+                      <div class="flex flex-col gap-0.5">
+                        <span
+                          id={"recurring-status-#{p.id}"}
+                          class="badge badge-warning text-xs gap-1"
+                          title={"Failed #{p.consecutive_failures} time(s): #{p.last_failure_reason}"}
+                        >
+                          <.icon name="hero-exclamation-circle" class="size-3" />
+                          Active ({p.consecutive_failures} fail)
+                        </span>
+                        <span
+                          :if={p.last_failure_reason}
+                          class="text-[10px] text-warning/80 truncate max-w-[160px]"
+                          title={p.last_failure_reason}
+                        >
+                          {p.last_failure_reason}
+                        </span>
+                      </div>
+                    <% p.status == "Active" -> %>
+                      <span id={"recurring-status-#{p.id}"} class="badge badge-success text-xs">Active</span>
+                    <% true -> %>
+                      <span id={"recurring-status-#{p.id}"} class="badge badge-ghost text-xs">Paused</span>
+                  <% end %>
                 </td>
                 <td>
                   <div class="flex items-center gap-2">
@@ -357,8 +450,14 @@ defmodule QuantumBillingWeb.RecurringLive do
             class="space-y-3"
           >
             <.input field={@form[:next_run_date]} type="date" label="Next run date" required />
+            <.input
+              field={@form[:month_end]}
+              id="recurring-schedule-month-end"
+              type="checkbox"
+              label="Bill on the last day of the month"
+            />
             <p class="text-xs text-base-content/70">
-              Saving sets the billing day for future runs to this date's day, even if the date is unchanged. In shorter months, billing runs on the last day.
+              Saving sets the billing day for future runs to this date's day, even if the date is unchanged. In shorter months, billing runs on the last day. With the last day selected, billing moves to the end of the chosen month and stays on month-end.
             </p>
             <div class="flex justify-end gap-2 pt-4 border-t border-base-200">
               <button
@@ -439,6 +538,12 @@ defmodule QuantumBillingWeb.RecurringLive do
                 />
               </div>
             </div>
+
+            <.input
+              field={@form[:month_end]}
+              type="checkbox"
+              label="Bill on the last day of the month"
+            />
 
             <div class="flex items-center gap-2 pt-2">
               <input

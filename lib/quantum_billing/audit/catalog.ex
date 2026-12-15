@@ -24,6 +24,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :create},
     {"e_invoice_failed", "E-invoice failed", "Invoices", "hero-exclamation-triangle", :danger},
     {"generate_irn", "Generated e-invoice (IRN)", "Invoices", "hero-document-check", :create},
+    {"invoice_irn_cancelled", "Cancelled e-invoice (IRN)", "Invoices", "hero-x-circle", :danger},
     # Quotations
     {"create_quotation", "Created quotation", "Quotations", "hero-document-plus", :create},
     {"update_quotation", "Edited quotation", "Quotations", "hero-pencil-square", :update},
@@ -69,6 +70,8 @@ defmodule QuantumBilling.Audit.Catalog do
      :update},
     {"recurring_profile_paused", "Paused recurring profile", "Recurring", "hero-pause-circle",
      :info},
+    {"recurring_profile_circuit_broken", "Recurring profile auto-paused (circuit breaker)",
+     "Recurring", "hero-exclamation-triangle", :danger},
     {"recurring_profile_resumed", "Resumed recurring profile", "Recurring", "hero-play-circle",
      :info},
     {"bin_recurring_profile", "Moved recurring profile to the Bin", "Recurring", "hero-trash",

@@ -27,7 +27,48 @@ defmodule QuantumBilling.Settings.Organization do
     "YYYY-MM-DD"
   ]
 
-  @timezones ["Asia/Kolkata", "Asia/Riyadh"]
+  # The zone each tax country's businesses start on: India for GST, and one per
+  # VAT country.
+  @country_timezones %{
+    "IN" => "Asia/Kolkata",
+    "AE" => "Asia/Dubai",
+    "SA" => "Asia/Riyadh",
+    "BH" => "Asia/Bahrain",
+    "OM" => "Asia/Muscat",
+    "GB" => "Europe/London",
+    "AT" => "Europe/Vienna",
+    "BE" => "Europe/Brussels",
+    "BG" => "Europe/Sofia",
+    "CY" => "Asia/Nicosia",
+    "CZ" => "Europe/Prague",
+    "DE" => "Europe/Berlin",
+    "DK" => "Europe/Copenhagen",
+    "EE" => "Europe/Tallinn",
+    "ES" => "Europe/Madrid",
+    "FI" => "Europe/Helsinki",
+    "FR" => "Europe/Paris",
+    "GR" => "Europe/Athens",
+    "HR" => "Europe/Zagreb",
+    "HU" => "Europe/Budapest",
+    "IE" => "Europe/Dublin",
+    "IT" => "Europe/Rome",
+    "LT" => "Europe/Vilnius",
+    "LU" => "Europe/Luxembourg",
+    "LV" => "Europe/Riga",
+    "MT" => "Europe/Malta",
+    "NL" => "Europe/Amsterdam",
+    "PL" => "Europe/Warsaw",
+    "PT" => "Europe/Lisbon",
+    "RO" => "Europe/Bucharest",
+    "SE" => "Europe/Stockholm",
+    "SI" => "Europe/Ljubljana",
+    "SK" => "Europe/Bratislava"
+  }
+
+  # Islands that keep a different clock from their country's mainland.
+  @island_timezones %{"Atlantic/Canary" => "ES", "Atlantic/Azores" => "PT"}
+
+  @timezones Map.values(@country_timezones) ++ Map.keys(@island_timezones)
 
   @languages ["en"]
 
@@ -256,6 +297,7 @@ defmodule QuantumBilling.Settings.Organization do
     |> validate_inclusion(:tax_regime, Tax.regime_codes())
     |> validate_currency_regime(:tax_regime)
     |> validate_vat()
+    |> follow_country_timezone()
   end
 
   def changeset(organization, attrs, :notifications) do
@@ -428,10 +470,12 @@ defmodule QuantumBilling.Settings.Organization do
     Enum.reduce(@series, changeset, fn {prefix, next}, changeset ->
       changeset
       |> validate_required([prefix, next])
-      |> validate_format(prefix, ~r/^[A-Za-z1-9][A-Za-z0-9\/-]*$/,
-        message: "must start with a letter or 1-9 and use only letters, numbers, - and /"
-      )
-      |> validate_length(prefix, max: 12)
+      |> validate_change(prefix, fn field, value ->
+        case QuantumBilling.Settings.DocumentCounter.prefix_error(value) do
+          nil -> []
+          message -> [{field, message}]
+        end
+      end)
       |> validate_number(next, greater_than: 0)
       |> validate_series_length(prefix, next)
     end)
@@ -442,9 +486,11 @@ defmodule QuantumBilling.Settings.Organization do
          Keyword.has_key?(changeset.errors, :invoice_number_padding) do
       changeset
     else
+      # Each token has a fixed expansion width, so this also checks the longest form.
       number =
-        document_number(
+        QuantumBilling.Settings.DocumentCounter.render_candidate(
           get_field(changeset, prefix),
+          ~D[2099-12-31],
           get_field(changeset, next),
           get_field(changeset, :invoice_number_padding)
         )
@@ -541,6 +587,22 @@ defmodule QuantumBilling.Settings.Organization do
 
   defp saudi?(changeset),
     do: get_field(changeset, :tax_regime) == "vat" and get_field(changeset, :vat_country) == "SA"
+
+  # A business still on its tax country's zone moves to the new country's zone
+  # with it. A zone the owner picked by hand is kept.
+  defp follow_country_timezone(changeset) do
+    previous = default_timezone(changeset.data)
+
+    current =
+      default_timezone(%{
+        tax_regime: get_field(changeset, :tax_regime),
+        vat_country: get_field(changeset, :vat_country)
+      })
+
+    if current && current != previous && get_field(changeset, :timezone) == previous,
+      do: put_change(changeset, :timezone, current),
+      else: changeset
+  end
 
   # A VAT business needs its country; its VAT number is optional but must fit it.
   defp validate_vat(changeset) do
@@ -652,7 +714,30 @@ defmodule QuantumBilling.Settings.Organization do
   def with_payee(organization, _invoice), do: organization
 
   def date_formats, do: @date_formats
-  def timezones, do: @timezones
+
+  @doc """
+  The time zones on offer as `{label, zone}` for a select, India first, then by
+  country name.
+  """
+  def timezones do
+    country_zones = Enum.map(@country_timezones, fn {country, zone} -> {zone, country} end)
+
+    (country_zones ++ Map.to_list(@island_timezones))
+    |> Enum.map(fn {zone, country} -> {"#{country_label(country)} (#{zone})", zone} end)
+    |> Enum.sort_by(fn {label, zone} -> {zone != "Asia/Kolkata", label} end)
+  end
+
+  defp country_label("IN"), do: "India"
+  defp country_label(code), do: Tax.country_name(code)
+
+  @doc """
+  The zone a business starts on for its tax country: `Asia/Kolkata` for GST,
+  the country's zone for VAT, nil while a VAT business has no country.
+  """
+  def default_timezone(%{tax_regime: "vat", vat_country: country}),
+    do: Map.get(@country_timezones, country)
+
+  def default_timezone(_organization), do: Map.fetch!(@country_timezones, "IN")
   def languages, do: @languages
   def rows_per_page_options, do: @rows_per_page
 end

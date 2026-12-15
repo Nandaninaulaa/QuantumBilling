@@ -10,6 +10,7 @@ defmodule QuantumBilling.CreditNotes do
   alias QuantumBilling.Money
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.DocumentCounter
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Tax
 
@@ -104,34 +105,64 @@ defmodule QuantumBilling.CreditNotes do
     end)
     |> Multi.insert(:note, fn %{organization: org, invoice: locked, creditable: creditable} ->
       current = locked || invoice
+      date = Compliance.local_date(Compliance.now(), org.timezone)
+      # An unknown type takes a credit number; the changeset then refuses it,
+      # and the rollback returns the number.
+      series = if note_type == "Debit", do: "debit", else: "credit"
+      note = %CreditNote{tax_regime: current.tax_regime || "gst"}
 
-      trusted = %{
-        note_number: Settings.next_note_number(org, series(note_type)),
-        note_date: Compliance.local_date(DateTime.utc_now(), org.timezone),
-        creditable: creditable,
-        currency: current.currency
-      }
+      case DocumentCounter.issue(org, series, date) do
+        {:ok, number, period} ->
+          trusted = %{
+            note_number: number,
+            note_date: date,
+            numbering_period: period,
+            creditable: creditable,
+            currency: current.currency
+          }
 
-      %CreditNote{tax_regime: current.tax_regime || "gst"}
-      |> CreditNote.changeset(note_params(current, attrs, note_type, creditable), trusted)
-      |> refuse_closed_invoice(locked)
-      |> put_breakdown(current)
-      |> put_reverse_charge(current)
-    end)
-    |> Multi.run(:advance_number, fn repo, %{organization: organization, note: note} ->
-      field = next_number_field(note.note_type)
+          note
+          |> CreditNote.changeset(note_params(current, attrs, note_type, creditable), trusted)
+          |> refuse_closed_invoice(locked)
+          |> put_breakdown(current)
+          |> put_reverse_charge(current)
+          |> Ecto.Changeset.put_change(:tax_snapshot, %{
+            "reverse_charge" => current.reverse_charge == true,
+            "cgst" => current.cgst_amount,
+            "sgst" => current.sgst_amount,
+            "igst" => current.igst_amount,
+            "cess" => current.cess_amount
+          })
 
-      organization
-      |> Ecto.Changeset.change(%{field => (Map.get(organization, field) || 1) + 1})
-      |> repo.insert_or_update()
+        {:error, :invalid_document_number} ->
+          note
+          |> Ecto.Changeset.change()
+          |> Ecto.Changeset.add_error(
+            :note_number,
+            "would exceed the numbering limit; check Settings"
+          )
+      end
     end)
     |> Multi.run(:invoice_status, fn repo, changes ->
       settle_status(repo, changes.invoice, changes.creditable, changes.note)
     end)
+    # A payment link for the old balance must not be paid; the next one asks for the new.
+    |> Multi.run(:payment_link, fn _repo, changes ->
+      case changes.invoice_status || changes.invoice do
+        nil ->
+          {:ok, nil}
+
+        current ->
+          QuantumBilling.Payments.retire_stale_payment_link(
+            current,
+            balance_after(changes.creditable, changes.note)
+          )
+      end
+    end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{note: note, invoice: locked, invoice_status: changed}} ->
-        if changed, do: QuantumBilling.Invoices.broadcast_change(changed, :invoice_changed)
+      {:ok, %{note: note, invoice: locked, invoice_status: changed, payment_link: retired}} ->
+        QuantumBilling.Invoices.broadcast_change(retired || changed || locked, :invoice_changed)
         QuantumBilling.Webhooks.publish("credit_note.created", note.id)
         audit_created(note, locked || invoice)
         {:ok, note}
@@ -269,11 +300,13 @@ defmodule QuantumBilling.CreditNotes do
 
   # Paid and cancelled invoices keep their status; a paid one's credit is the
   # client's to use (see `Invoices.outstanding_by_client/1`).
+  defp balance_after(before, %CreditNote{note_type: "Credit", grand_total: total}),
+    do: max(before - total, 0)
+
+  defp balance_after(before, %CreditNote{grand_total: total}), do: before + total
+
   defp settle_status(repo, %Invoice{status: status} = invoice, before, note) do
-    left =
-      if note.note_type == "Credit",
-        do: before - note.grand_total,
-        else: before + note.grand_total
+    left = balance_after(before, note)
 
     new_status =
       cond do
@@ -294,13 +327,6 @@ defmodule QuantumBilling.CreditNotes do
     do: "E-Invoice Generated"
 
   defp reopened_status(_invoice), do: "Draft"
-
-  # An unknown type still takes a number, and the changeset then refuses it.
-  defp series("Debit"), do: "Debit"
-  defp series(_credit_or_unknown), do: "Credit"
-
-  defp next_number_field("Debit"), do: :debit_note_next_number
-  defp next_number_field(_credit), do: :credit_note_next_number
 
   # A note on a GST reverse-charge invoice follows the invoice: it charges no
   # tax, and records its share of the recipient's tax by its taxable value.

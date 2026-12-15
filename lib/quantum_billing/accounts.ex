@@ -222,7 +222,8 @@ defmodule QuantumBilling.Accounts do
   end
 
   @doc "Gives `user` the role `role` in `business`. Refuses to demote the last owner."
-  def set_role(%Business{} = business, %User{} = user, role, actor \\ nil) when is_binary(role) do
+  def set_role(%Business{} = business, %User{} = user, role, actor \\ nil, expected_keys \\ nil)
+      when is_binary(role) do
     Repo.transaction(fn ->
       # Take the business lock first, matching API-key creation's lock order.
       Repo.one!(
@@ -253,7 +254,9 @@ defmodule QuantumBilling.Accounts do
           else
             case change_role(membership, role) do
               {:ok, updated} ->
-                if role == "staff", do: ApiKeys.revoke_creator_keys(business, user, actor)
+                if role == "staff",
+                  do: ApiKeys.revoke_creator_keys(business, user, actor, expected_keys)
+
                 {updated, Calendars.disconnect_member(business, user.id)}
 
               {:error, changeset} ->
@@ -278,7 +281,7 @@ defmodule QuantumBilling.Accounts do
   end
 
   @doc "Removes `user` from `business`. Refuses to remove the last owner."
-  def remove_member(%Business{} = business, %User{} = user, actor \\ nil) do
+  def remove_member(%Business{} = business, %User{} = user, actor \\ nil, expected_keys \\ nil) do
     Repo.transaction(fn ->
       # Take the business lock first, matching API-key creation's lock order.
       Repo.one!(
@@ -307,7 +310,7 @@ defmodule QuantumBilling.Accounts do
 
           case Repo.delete(membership) do
             {:ok, deleted} ->
-              ApiKeys.revoke_creator_keys(business, user, actor)
+              ApiKeys.revoke_creator_keys(business, user, actor, expected_keys)
               {deleted, Calendars.disconnect_member(business, user.id)}
 
             {:error, changeset} ->
@@ -1077,14 +1080,8 @@ defmodule QuantumBilling.Accounts do
   account. A password chosen this way also replaces an owner's temporary one.
   """
   def reset_user_password(%User{} = user, attrs) do
-    changeset =
-      if user.password_change_required do
-        change_initial_password(user, attrs)
-      else
-        User.password_changeset(user, attrs)
-      end
-
-    changeset
+    user
+    |> User.password_changeset(attrs)
     |> User.confirm_changeset()
     |> Ecto.Changeset.put_change(:password_change_required, false)
     |> update_user_and_delete_all_tokens()

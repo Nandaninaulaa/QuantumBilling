@@ -17,6 +17,7 @@ defmodule QuantumBilling.Settings do
   alias QuantumBilling.Repo
   alias QuantumBilling.SecurityAlerts
   alias QuantumBilling.Settings.Organization
+  alias QuantumBilling.Settings.DocumentCounter
 
   @payee_fields Organization.payee_fields()
 
@@ -61,8 +62,18 @@ defmodule QuantumBilling.Settings do
   Builds a changeset for one section of the settings.
   """
   def change_organization(%Organization{} = organization, attrs, section) do
-    organization |> Organization.changeset(attrs, section) |> guard_decimal_places()
+    organization
+    |> numbering_base(section)
+    |> Organization.changeset(attrs, section)
+    |> guard_decimal_places()
   end
+
+  # A financial-year series' Next number is its counter for this year, not the
+  # organization field, so the form starts from that counter.
+  defp numbering_base(organization, :invoice),
+    do: DocumentCounter.current_numbers(organization, today(organization))
+
+  defp numbering_base(organization, _section), do: organization
 
   @doc """
   Saves one section, inserting the row the first time: `{:ok, org}` or `{:error, changeset}`.
@@ -282,6 +293,21 @@ defmodule QuantumBilling.Settings do
     end)
   end
 
+  defp save(changeset, :invoice) do
+    {changeset, counters} =
+      if changeset.valid?,
+        do: DocumentCounter.settle(changeset, today(changeset.data)),
+        else: {changeset, []}
+
+    Repo.transact(fn ->
+      with {:ok, saved} <- Repo.insert_or_update(changeset) do
+        DocumentCounter.put_counters(counters)
+        # The form started from this year's counters; return the stored fields.
+        {:ok, Repo.reload!(saved)}
+      end
+    end)
+  end
+
   defp save(changeset, _section), do: Repo.insert_or_update(changeset)
 
   @doc "`organization` with the installation's sign-in rules filled in, for the Security form."
@@ -290,7 +316,7 @@ defmodule QuantumBilling.Settings do
   end
 
   @doc "Financial years for the settings dropdown, newest first."
-  def financial_years(today \\ Date.utc_today(), back \\ 3, forward \\ 1) do
+  def financial_years(today \\ Compliance.local_date(), back \\ 3, forward \\ 1) do
     {current_start, _} = Compliance.financial_year(today)
 
     for offset <- forward..-back//-1 do
@@ -302,14 +328,11 @@ defmodule QuantumBilling.Settings do
   end
 
   @doc """
-  The invoice number that would be issued next, e.g. `"INV-0001"`.
+  The invoice number that would be issued next for an invoice dated `date`
+  (today by default; a `Date` or an ISO 8601 string), e.g. `"INV-0001"`.
   """
-  def next_invoice_number(%Organization{} = organization) do
-    Organization.document_number(
-      organization.invoice_prefix || "INV",
-      organization.invoice_next_number || 1,
-      organization.invoice_number_padding
-    )
+  def next_invoice_number(%Organization{} = organization, date \\ nil) do
+    preview_number(organization, "invoice", date)
   end
 
   @doc """
@@ -317,30 +340,55 @@ defmodule QuantumBilling.Settings do
   e.g. `"CN-0001"`. Notes use the invoice padding.
   """
   def next_note_number(%Organization{} = organization, "Credit") do
-    Organization.document_number(
-      organization.credit_note_prefix || "CN",
-      organization.credit_note_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "credit", nil)
   end
 
   def next_note_number(%Organization{} = organization, "Debit") do
-    Organization.document_number(
-      organization.debit_note_prefix || "DN",
-      organization.debit_note_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "debit", nil)
   end
 
   @doc """
-  The number the next quotation would get, e.g. `"QT-0001"`. Quotations use
-  the invoice padding.
+  The number the next quotation dated `date` would get (today by default), e.g.
+  `"QT-0001"`. Quotations use the invoice padding.
   """
-  def next_quotation_number(%Organization{} = organization) do
-    Organization.document_number(
-      organization.quotation_prefix || "QT",
-      organization.quotation_next_number || 1,
-      organization.invoice_number_padding
-    )
+  def next_quotation_number(%Organization{} = organization, date \\ nil) do
+    preview_number(organization, "quotation", date)
   end
+
+  @doc """
+  The number the next document of `series` (`"invoice"`, `"credit"`, `"debit"`
+  or `"quotation"`) dated today would get from `organization`'s numbering
+  fields as they stand: the Settings preview, before the form is saved.
+  """
+  def numbering_preview(%Organization{} = organization, series) do
+    case DocumentCounter.preview_settings(organization, series, today(organization)) do
+      {:ok, number} -> number
+      {:error, :invalid_document_number} -> "—"
+    end
+  end
+
+  @doc "Whether `prefix` starts a new numbering series each financial year."
+  def yearly_prefix?(prefix) when is_binary(prefix), do: DocumentCounter.yearly?(prefix)
+  def yearly_prefix?(_prefix), do: false
+
+  defp preview_number(organization, series, date) do
+    case DocumentCounter.preview(organization, series, document_date(organization, date)) do
+      {:ok, number} -> number
+      {:error, :invalid_document_number} -> "—"
+    end
+  end
+
+  defp document_date(_organization, %Date{} = date), do: date
+
+  defp document_date(organization, date) when is_binary(date) do
+    case Date.from_iso8601(date) do
+      {:ok, date} -> date
+      {:error, _} -> today(organization)
+    end
+  end
+
+  defp document_date(organization, _date), do: today(organization)
+
+  defp today(organization),
+    do: Compliance.local_date(Compliance.now(), organization.timezone || "UTC")
 end
