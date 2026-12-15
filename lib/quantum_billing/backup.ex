@@ -309,7 +309,8 @@ defmodule QuantumBilling.Backup do
 
           restore_organization!(data["organization"])
           fill_vat_country!()
-          fill_payee_snapshot!()
+          fill_payee_snapshot!(data["organization"])
+          restore_successor_history!(data["compliance_tasks"] || [])
 
           # Rows keep their ids, so move every sequence past them.
           Enum.each(
@@ -927,17 +928,53 @@ defmodule QuantumBilling.Backup do
   # A backup from before payee snapshots has none on its invoices, which would
   # then show today's bank and UPI details. They take the restored business's
   # details, as the AddInvoicePayeeSnapshot migration did.
-  defp fill_payee_snapshot! do
-    case Repo.one(from o in Organization, order_by: [asc: o.id], limit: 1) do
-      nil ->
-        :ok
+  defp fill_payee_snapshot!(source) do
+    # A missing organization must never inherit the destination's payee.
+    snapshot =
+      if is_map(source) do
+        Map.take(source, Enum.map(Organization.payee_fields(), &Atom.to_string/1))
+      else
+        %{}
+      end
 
-      organization ->
-        Repo.update_all(from(i in Invoice, where: is_nil(i.payee_snapshot)),
-          set: [payee_snapshot: Organization.payee_snapshot(organization)]
+    Repo.update_all(from(i in Invoice, where: is_nil(i.payee_snapshot)),
+      set: [payee_snapshot: snapshot]
+    )
+  end
+
+  # A missing marker is a legacy row. An explicit null in a current backup
+  # is authoritative, even when another task happens to have the same title.
+  defp restore_successor_history!(rows) do
+    ids =
+      for row <- rows,
+          not Map.has_key?(row, "repeat_scheduled_at"),
+          do: Ecto.Type.cast!(:id, row["id"])
+
+    if ids != [] do
+      tasks = Repo.business_schema!()
+
+      Repo.query!(
+        """
+        UPDATE "#{tasks}".compliance_tasks AS original
+        SET repeat_scheduled_at = (
+          SELECT min(successor.inserted_at) FROM "#{tasks}".compliance_tasks AS successor
+          WHERE successor.id > original.id
+            AND successor.inserted_at >= coalesce(original.completed_at, original.inserted_at)
+            AND successor.title = original.title AND successor.kind = original.kind
+            AND successor.repeat = original.repeat AND successor.category = original.category
+            AND successor.custom_category IS NOT DISTINCT FROM original.custom_category
+            AND successor.notes IS NOT DISTINCT FROM original.notes
+            AND successor.due_date = (original.due_date + CASE original.repeat
+              WHEN 'weekly' THEN interval '7 days'
+              WHEN 'monthly' THEN interval '1 month'
+              WHEN 'quarterly' THEN interval '3 months'
+              WHEN 'yearly' THEN interval '1 year'
+            END)::date
         )
-
-        :ok
+        WHERE original.id = ANY($1::bigint[]) AND original.repeat_scheduled_at IS NULL
+        """,
+        [ids]
+      )
     end
   end
 

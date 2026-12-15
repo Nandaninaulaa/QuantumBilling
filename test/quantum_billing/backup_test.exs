@@ -609,6 +609,35 @@ defmodule QuantumBilling.BackupTest do
       assert Settings.get_organization().tax_regime == "vat"
     end
 
+    test "older files restore successor history even for a reopened task" do
+      task = %Task{title: "Renew", repeat: "monthly", due_date: ~D[2026-01-31]}
+      original = Repo.insert!(task)
+      successor = Repo.insert!(%{task | due_date: ~D[2026-02-28]})
+      backup = Backup.export_json() |> Jason.decode!()
+
+      legacy =
+        Map.update!(backup, "compliance_tasks", fn rows ->
+          Enum.map(rows, &Map.delete(&1, "repeat_scheduled_at"))
+        end)
+
+      assert {:ok, _} = Backup.restore_json(Jason.encode!(legacy))
+      assert Repo.get!(Task, original.id).repeat_scheduled_at == successor.inserted_at
+      refute Repo.get!(Task, successor.id).repeat_scheduled_at
+    end
+
+    test "an invoice with no restored organization has an empty payee snapshot" do
+      invoice = invoice_fixture(client_fixture())
+      backup = Backup.export_json() |> Jason.decode!() |> Map.delete("organization")
+
+      legacy =
+        Map.update!(backup, "invoices", fn rows ->
+          Enum.map(rows, &Map.delete(&1, "payee_snapshot"))
+        end)
+
+      assert {:ok, _} = Backup.restore_json(Jason.encode!(legacy))
+      assert Repo.get!(Invoice, invoice.id).payee_snapshot == %{}
+    end
+
     test "brings back compliance tasks, without saying who made them" do
       user = QuantumBilling.AccountsFixtures.user_fixture()
 

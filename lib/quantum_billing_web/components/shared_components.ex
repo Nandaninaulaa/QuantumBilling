@@ -419,6 +419,8 @@ defmodule QuantumBillingWeb.SharedComponents do
               UPI collects rupees only, so there is no QR for a {@invoice.currency} invoice.
             <% @configured? -> %>
               This invoice has no amount to collect yet.
+            <% is_map(Map.get(@invoice, :payee_snapshot)) -> %>
+              This invoice was issued without a UPI ID. Updating settings only affects new invoices.
             <% true -> %>
               Add your UPI ID in Settings › Integrations to show a payment QR here.
           <% end %>
