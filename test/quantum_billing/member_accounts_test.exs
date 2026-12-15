@@ -147,6 +147,20 @@ defmodule QuantumBilling.MemberAccountsTest do
       assert {:error, :not_owner} = Accounts.create_member_account(scope, attrs())
     end
 
+    test "failed membership creation restores the pending invitation", %{scope: scope} do
+      email = unique_user_email()
+      invitation_token_fixture(email)
+
+      assert {:error, _} =
+               Accounts.create_member_account(
+                 scope,
+                 attrs(%{"email" => email, "role" => "admin"})
+               )
+
+      assert Repo.get_by(Invitation, email: email, business_id: scope.business.id)
+      refute Accounts.get_user_by_email(email)
+    end
+
     test "withdraws this business's pending invitation and leaves the other's", %{
       scope: scope,
       other: other,
@@ -186,6 +200,15 @@ defmodule QuantumBilling.MemberAccountsTest do
       refute Repo.get_by(UserToken, user_id: user.id)
     end
 
+    test "a stale setup request cannot replace an already chosen password", %{user: user} do
+      assert {:ok, _} = Accounts.set_initial_password(user, %{"password" => "first private pass"})
+
+      assert {:error, :not_required} =
+               Accounts.set_initial_password(user, %{"password" => "another private pass"})
+
+      assert User.valid_password?(Repo.get!(User, user.id), "first private pass")
+    end
+
     test "refuses the temporary password itself", %{user: user} do
       assert {:error, changeset} =
                Accounts.set_initial_password(user, %{
@@ -200,6 +223,26 @@ defmodule QuantumBilling.MemberAccountsTest do
     test "refuses an account that already chose its password" do
       assert {:error, :not_required} =
                Accounts.set_initial_password(user_fixture(), %{"password" => "anything at all"})
+    end
+
+    test "reset refuses the temporary password without consuming the link", %{user: user} do
+      {token, record} = UserToken.build_email_token(user, "reset_password")
+      Repo.insert!(record)
+      account = Accounts.get_user_by_reset_password_token(token)
+
+      assert {:error, changeset} =
+               Accounts.reset_user_password(account, %{"password" => @temporary})
+
+      assert "must be different from the temporary password" in errors_on(changeset).password
+      retry = Accounts.get_user_by_reset_password_token(token)
+      assert retry.password_change_required
+      assert retry.hashed_password == user.hashed_password
+
+      assert {:ok, {updated, _}} =
+               Accounts.reset_user_password(retry, %{"password" => "my own password"})
+
+      refute updated.password_change_required
+      refute Accounts.get_user_by_reset_password_token(token)
     end
 
     test "a password reset also clears the flag", %{user: user} do

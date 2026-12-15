@@ -106,6 +106,11 @@ defmodule QuantumBillingWeb.Plugs.EnforceSecurityPolicies do
       enrolled?(user) ->
         conn
 
+      # Temporary passwords must be replaced before enrolment settings are reachable.
+      user.password_change_required == true and conn.request_path == "/users/set-password" and
+          conn.method in ["GET", "POST"] ->
+        conn
+
       # Pages needed to comply or sign out.
       exempt_path?(conn.request_path) ->
         conn

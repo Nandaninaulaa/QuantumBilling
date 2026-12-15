@@ -82,6 +82,23 @@ defmodule QuantumBillingWeb.UserLive.SetPasswordTest do
       assert follow_trigger_action(form, conn).method == "POST"
     end
 
+    test "password setup precedes mandatory two-factor enrolment", %{conn: conn, user: user} do
+      settings = QuantumBilling.InstallationSettings
+      {:ok, _} = settings.update(settings.get(), %{enforce_2fa: true})
+      assert html_response(get(conn, ~p"/users/set-password"), 200)
+
+      response =
+        post(conn, ~p"/users/set-password", %{
+          "user" => %{
+            "password" => "my own password",
+            "password_confirmation" => "my own password"
+          }
+        })
+
+      refute Repo.get!(User, user.id).password_change_required
+      assert redirected_to(get(recycle(response), ~p"/dashboard")) == "/users/settings"
+    end
+
     test "the post sets the password and signs in again", %{conn: conn, user: user} do
       conn =
         post(conn, ~p"/users/set-password", %{

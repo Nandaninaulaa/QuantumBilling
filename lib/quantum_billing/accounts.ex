@@ -425,17 +425,25 @@ defmodule QuantumBilling.Accounts do
   end
 
   defp insert_member_account(%Business{id: business_id}, attrs, role) do
-    with {:ok, user} <- Repo.insert(User.member_account_changeset(%User{}, attrs)),
+    changeset = User.member_account_changeset(%User{}, attrs)
+
+    # Invite-based signup claims the invitation before inserting the same email.
+    # A failed user or membership insert rolls this deletion back.
+    if changeset.valid? do
+      email = Ecto.Changeset.get_field(changeset, :email)
+
+      Repo.delete_all(
+        from i in Invitation,
+          where: i.business_id == ^business_id and i.email == ^email,
+          where: is_nil(i.accepted_at)
+      )
+    end
+
+    with {:ok, user} <- Repo.insert(changeset),
          {:ok, membership} <-
            %Membership{user_id: user.id, business_id: business_id}
            |> Membership.changeset(role)
            |> Repo.insert() do
-      Repo.delete_all(
-        from i in Invitation,
-          where: i.business_id == ^business_id and i.email == ^user.email,
-          where: is_nil(i.accepted_at)
-      )
-
       %{membership | user: user}
     else
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -448,14 +456,24 @@ defmodule QuantumBilling.Accounts do
   # Locks the caller's owner membership of the scope's business, so a demotion
   # or removal committing at the same moment waits for this one.
   defp lock_owner(%Scope{user: %User{id: user_id}, business: %Business{id: business_id}}) do
-    Repo.one(
-      from m in Membership,
-        join: business in assoc(m, :business),
-        where: m.user_id == ^user_id and m.business_id == ^business_id and m.role == "owner",
-        where: is_nil(business.archived_at),
-        select: m.id,
-        lock: "FOR SHARE"
-    ) != nil
+    # Take the business lock first, as in set_role/4 and remove_member/3.
+    active =
+      Repo.one(
+        from b in Business,
+          where: b.id == ^business_id and is_nil(b.archived_at),
+          select: b.id,
+          lock: "FOR SHARE"
+      )
+
+    not is_nil(active) and
+      not is_nil(
+        Repo.one(
+          from m in Membership,
+            where: m.user_id == ^user_id and m.business_id == ^business_id and m.role == "owner",
+            select: m.id,
+            lock: "FOR SHARE"
+        )
+      )
   end
 
   defp lock_owner(_scope), do: false
@@ -509,11 +527,19 @@ defmodule QuantumBilling.Accounts do
   `password_change_required` and expiring every token. Returns the user and
   the expired tokens. Refuses an account with no temporary password.
   """
-  def set_initial_password(%User{password_change_required: true} = user, attrs) do
-    user
-    |> change_initial_password(attrs)
-    |> Ecto.Changeset.put_change(:password_change_required, false)
-    |> update_user_and_delete_all_tokens()
+  def set_initial_password(%User{password_change_required: true, id: id}, attrs) do
+    Repo.transact(fn ->
+      case Repo.one(from u in User, where: u.id == ^id, lock: "FOR UPDATE") do
+        %User{password_change_required: true} = current ->
+          current
+          |> change_initial_password(attrs)
+          |> Ecto.Changeset.put_change(:password_change_required, false)
+          |> update_user_and_delete_all_tokens()
+
+        _ ->
+          {:error, :not_required}
+      end
+    end)
   end
 
   def set_initial_password(%User{}, _attrs), do: {:error, :not_required}
@@ -1052,8 +1078,14 @@ defmodule QuantumBilling.Accounts do
   account. A password chosen this way also replaces an owner's temporary one.
   """
   def reset_user_password(%User{} = user, attrs) do
-    user
-    |> User.password_changeset(attrs)
+    changeset =
+      if user.password_change_required do
+        change_initial_password(user, attrs)
+      else
+        User.password_changeset(user, attrs)
+      end
+
+    changeset
     |> User.confirm_changeset()
     |> Ecto.Changeset.put_change(:password_change_required, false)
     |> update_user_and_delete_all_tokens()
