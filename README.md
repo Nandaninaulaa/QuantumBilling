@@ -165,9 +165,7 @@ flowchart LR
 
 A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard.
 
-<p>
-  <img src="docs/assets/Video/QuantumBilling_Promo_720x405.gif" alt="QuantumBilling in one minute: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard" width="100%">
-</p>
+[Open the one-minute demo (animated GIF, 31 MB)](docs/assets/Video/QuantumBilling_Promo_720x405.gif)
 
 ## Screenshots
 

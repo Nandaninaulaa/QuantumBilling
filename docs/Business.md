@@ -74,7 +74,7 @@ Each account sees a short onboarding flow at `/onboarding` once, on its next sig
 
 ## 4. Configure the firm before invoicing
 
-Settings are divided into independently saved sections. A change in one section is validated against that section's fields. Only business owners can change the bank or UPI details shown to customers. Payee changes notify the owners and appear in the audit log with account numbers masked. Each invoice keeps the bank and UPI details it was issued with, so a change applies to new invoices only: the PDF, public page and UPI QR of an invoice already issued keep the old details. A quotation, which is not paid, shows the current details.
+Settings are divided into independently saved sections. A change in one section is validated against that section's fields. Only business owners can change the bank or UPI details shown to customers. Payee changes notify the owners and appear in the audit log with account numbers masked. Each invoice keeps the bank and UPI details it was issued with, so a change applies to new invoices only: the PDF, public page and UPI QR of an invoice already issued keep the old details. Quotations omit bank and UPI details.
 
 | Section | Business information maintained |
 | --- | --- |
@@ -182,7 +182,7 @@ When importing clients, payment terms must be 0 to 365 whole days. The importer 
 
 The invoice editor at `/invoices/new` accepts the client, document date, due date/payment terms, place of supply, invoice type, line items, remarks, terms, and design. Invoice types offered by the model are Tax Invoice, Bill of Supply, Export Invoice, Credit Note, and Debit Note. Offering a document type does not imply that every downstream integration accepts it.
 
-Each item contains a description, optional HSN/SAC code, quantity, unit, rate, GST percentage, and display order. Supported units are Nos, Kg, Ltr, Mtr, Box, Set, Pcs, and Hrs. Quantities must be positive and can have up to three decimal places. A rate can have as many decimal places as the invoice currency (two, or three for KWD, BHD and OMR) and must be non-negative. In the invoice and quotation editors, enter `0` for a free line. A blank rate must be filled before saving. The line GST choices currently come from the compiled list `0`, `5`, `18`, and `40`.
+Each item contains a description, optional HSN/SAC code, quantity, unit, rate, GST percentage, and display order. Supported units are Nos, Kg, Ltr, Mtr, Box, Set, Pcs, and Hrs. Quantities must be positive and can have up to three decimal places. A rate can have as many decimal places as the invoice currency (two, or three for KWD, BHD and OMR) and must be non-negative. In the invoice and quotation editors, enter `0` for a free line. A blank rate must be filled before saving. The line GST choices currently come from the compiled list `0`, `5`, `12`, `18`, and `28`.
 
 **HSN/SAC suggestions (GST only).** As a line's description is typed, a small list under its HSN/SAC box suggests codes, best first, at most five. The business's own past lines come first (codes and rates it has already used on GST invoices and quotations not in the Bin, for descriptions sharing a whole word, singular or plural, most used first, marked "Used before"); then the built-in HSN finder list (marked "HSN finder"). Typing digits in the HSN/SAC box lists the finder's codes under that prefix instead. Each suggestion shows the code, HSN or SAC, its GST rate and a short description.
 
