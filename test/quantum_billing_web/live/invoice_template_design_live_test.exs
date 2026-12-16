@@ -269,6 +269,156 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
     refute html =~ ~s(data-block-id="#{block.id}")
   end
 
+  describe "the text tools" do
+    test "save typography onto the design", %{conn: conn, template: template} do
+      {:ok, view, _html} = open(conn, template)
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{
+          "font" => "serif",
+          "base-font" => "13",
+          "line-height" => "relaxed",
+          "heading-weight" => "bold",
+          "label-case" => "normal",
+          "text-color" => "#1d4ed8",
+          "margin" => "18mm"
+        }
+      })
+
+      page = saved(template).page
+      assert page.font == "serif"
+      assert page.base_font == 13
+      assert page.line_height == "relaxed"
+      assert page.heading_weight == "bold"
+      assert page.label_case == "normal"
+      assert page.text_color == "#1d4ed8"
+      assert page.margin == "18mm"
+    end
+
+    # Each advanced setting must survive the XML round trip.
+    test "the advanced controls save too", %{conn: conn, template: template} do
+      {:ok, view, _html} = open(conn, template)
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{
+          "heading-font" => "serif",
+          "heading-scale" => "large",
+          "heading-color" => "accent",
+          "letter-spacing" => "wide",
+          "paragraph-spacing" => "relaxed",
+          "table-density" => "compact",
+          "numerals" => "tabular",
+          "label-color" => "#0f766e",
+          "muted-color" => "#334155",
+          "size" => "Letter"
+        }
+      })
+
+      page = saved(template).page
+      assert page.heading_font == "serif"
+      assert page.heading_scale == "large"
+      assert page.heading_color == "accent"
+      assert page.letter_spacing == "wide"
+      assert page.paragraph_spacing == "relaxed"
+      assert page.table_density == "compact"
+      assert page.numerals == "tabular"
+      assert page.label_color == "#0f766e"
+      assert page.muted_color == "#334155"
+      assert page.size == "Letter"
+    end
+
+    # Colours are interpolated into the stylesheet, so invalid ones are refused.
+    test "refuse a colour that is not one", %{conn: conn, template: template} do
+      {:ok, view, _html} = open(conn, template)
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{
+          "text-color" => "red; } body { display: none",
+          "label-color" => "url(javascript:alert(1))"
+        }
+      })
+
+      page = saved(template).page
+      assert page.text_color == "#18181b"
+      assert page.label_color == "#71717a"
+    end
+
+    test "the newer typography controls are on the toolbar and save", %{
+      conn: conn,
+      template: template
+    } do
+      {:ok, view, _html} = open(conn, template)
+
+      for name <- ~w(body-weight heading-case heading-style label-size table-header) do
+        assert has_element?(view, ~s(#template-page-form [name="page[#{name}]"]))
+      end
+
+      assert has_element?(view, ~s(#template-page-form-font optgroup[label="Serif"]))
+      assert has_element?(view, ~s(#template-page-form-font option[value="inter"]))
+      assert has_element?(view, ~s(#template-page-form-heading-font option[value="match"]))
+      assert has_element?(view, ~s(#template-page-form-size option[value="20"]))
+      assert has_element?(view, ~s(#template-page-form-size option[value="8"]))
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{
+          "font" => "charter",
+          "heading-font" => "geometric",
+          "base-font" => "17",
+          "body-weight" => "medium",
+          "heading-scale" => "xlarge",
+          "heading-case" => "upper",
+          "heading-style" => "italic",
+          "label-size" => "small",
+          "table-header" => "solid",
+          "size" => "A5",
+          "margin" => "6mm"
+        }
+      })
+
+      page = saved(template).page
+      assert page.font == "charter"
+      assert page.heading_font == "geometric"
+      assert page.base_font == 17
+      assert page.body_weight == "medium"
+      assert page.heading_scale == "xlarge"
+      assert page.heading_case == "upper"
+      assert page.heading_style == "italic"
+      assert page.label_size == "small"
+      assert page.table_header == "solid"
+      assert page.size == "A5"
+      assert page.margin == "6mm"
+
+      # The chosen values come back selected.
+      assert has_element?(view, ~s(#template-page-form-font option[value="charter"][selected]))
+      assert has_element?(view, "#template-page-form-heading-italic[checked]")
+    end
+
+    test "clearing formatting puts the typography back", %{conn: conn, template: template} do
+      {:ok, view, _html} = open(conn, template)
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{"font" => "mono", "heading-weight" => "bold", "numerals" => "tabular"}
+      })
+
+      view |> element("#template-page-form button[phx-click=reset_text]") |> render_click()
+
+      page = saved(template).page
+      assert page.font == "sans"
+      assert page.heading_weight == "semibold"
+      assert page.numerals == "proportional"
+    end
+  end
+
   describe "the Page panel" do
     @png <<0x89, "PNG\r\n", 0x1A, "\n", 0, 0, 0, 13, "IHDR", 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0,
            0>>

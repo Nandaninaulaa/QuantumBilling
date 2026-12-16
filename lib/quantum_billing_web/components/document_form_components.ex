@@ -27,162 +27,264 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   alias QuantumBilling.TaxRates.TaxRate
   alias QuantumBillingWeb.HsnSuggestions
 
-  attr :step, :integer, required: true
-  attr :title, :string, required: true
+  attr :id, :string,
+    required: true,
+    doc: "prefixes the ids: `invoice` gives `invoice-panel-title`"
 
-  @doc "A numbered card heading."
-  def step_heading(assigns) do
+  attr :icon, :string, required: true
+  attr :title, :string, default: nil, doc: "the document number, once it has one"
+  attr :placeholder, :string, required: true
+  attr :kind, :string, required: true
+  attr :state, :atom, required: true, doc: "the save state, as `data-status` for tests"
+  attr :status, :any, required: true, doc: "`{tone, text}`, tone `:ok`, `:muted` or `:error`"
+  attr :open_path, :string, default: nil
+  attr :open_label, :string, required: true
+
+  @doc "The top of a document's side panel: its number, kind and save state, then the tabs."
+  def document_panel_header(assigns) do
     ~H"""
-    <div class="mb-3 flex items-center gap-2.5">
-      <span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-2xs font-semibold text-primary-content">
-        {@step}
+    <div class="flex items-start gap-2.5 px-4 pt-4 pb-3">
+      <span class="flex size-7 shrink-0 items-center justify-center rounded-field bg-primary/10 text-primary">
+        <.icon name={@icon} class="size-4" />
       </span>
+      <div class="min-w-0 flex-1">
+        <h2
+          id={"#{@id}-panel-title"}
+          class={["truncate text-base font-semibold leading-7", !@title && "text-base-content/40"]}
+        >
+          {@title || @placeholder}
+        </h2>
+        <p class="flex items-center gap-1.5 text-xs text-base-content/50">
+          <span>{@kind}</span>
+          <span aria-hidden="true">·</span>
+          <span
+            id={"#{@id}-save-status"}
+            data-status={@state}
+            aria-live="polite"
+            class={[
+              elem(@status, 0) == :ok && "text-success",
+              elem(@status, 0) == :error && "text-error"
+            ]}
+          >
+            {elem(@status, 1)}
+          </span>
+        </p>
+      </div>
+    </div>
 
-      <h2 class="text-sm font-semibold tracking-tight">{@title}</h2>
+    <div class="flex h-9 items-end gap-4 border-b border-base-300 px-4 text-sm">
+      <span class="flex h-full items-center gap-1.5 border-b-2 border-base-content font-medium">
+        <.icon name="hero-home" class="size-3.5" /> Home
+      </span>
+      <.link
+        :if={@open_path}
+        id={"#{@id}-panel-open"}
+        navigate={@open_path}
+        class="flex h-full items-center gap-1.5 border-b-2 border-transparent text-base-content/55 transition-colors hover:text-base-content"
+      >
+        <.icon name="hero-arrow-top-right-on-square" class="size-3.5" /> {@open_label}
+      </.link>
+    </div>
+    """
+  end
+
+  attr :form, :string, required: true, doc: "the form's DOM id"
+  attr :done_id, :string, required: true
+  attr :save_id, :string, required: true
+  attr :save_label, :string, required: true
+  attr :error?, :boolean, default: false
+
+  @doc """
+  The sticky bar at the foot of a document's side panel. Done saves and
+  closes (`after=close`); the main button saves and opens the document.
+  """
+  def document_panel_footer(assigns) do
+    ~H"""
+    <div class="sticky bottom-0 z-10 flex items-center justify-end gap-1.5 border-t border-base-300 bg-base-100 px-3 py-2">
+      <p :if={@error?} class="mr-auto flex items-center gap-1 text-xs text-error" role="alert">
+        <.icon name="hero-exclamation-circle" class="size-3.5" /> Please fix the highlighted fields.
+      </p>
+      <button
+        type="submit"
+        id={@done_id}
+        form={@form}
+        name="after"
+        value="close"
+        phx-disable-with="Saving…"
+        class={secondary_button_class()}
+      >
+        <.icon name="hero-check" class="size-3.5" /> Done
+      </button>
+      <button
+        type="submit"
+        id={@save_id}
+        form={@form}
+        phx-disable-with="Saving…"
+        class={action_button_class()}
+      >
+        <.icon name="hero-eye" class="size-3.5" /> {@save_label}
+      </button>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :hint, :string, default: nil
+
+  @doc "A read-only row in the panel's label / value layout: the document number."
+  def number_row(assigns) do
+    ~H"""
+    <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
+      <span class="flex min-h-8 items-center truncate text-sm text-base-content/55">
+        {@label}<span class="ml-0.5 text-error">*</span>
+      </span>
+      <div class="min-w-0">
+        <p id={@id} class="flex h-8 items-center px-2 text-sm font-medium">{@value}</p>
+        <p :if={@hint} class="px-2 text-2xs text-base-content/45">{@hint}</p>
+      </div>
     </div>
     """
   end
 
   attr :form, Phoenix.HTML.Form, required: true
-  attr :step, :integer, default: 2
   attr :vat?, :boolean, required: true
   attr :clients, :list, required: true
   attr :client_search, :string, required: true
   attr :truncated?, :boolean, required: true
   attr :gstin_hint, :string, default: nil
+  attr :target, :any, default: nil, doc: "the `phx-target` for its events, inside a LiveComponent"
 
-  @doc "Card: the client picker and the client details the document records."
+  @doc "The client picker and the client details the document records, as label / value rows."
   def client_section(assigns) do
     ~H"""
-    <.card padding="p-4">
-      <.step_heading step={@step} title="Client Details" />
+    <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
+      <label
+        for={@form[:client_id].id}
+        class="flex min-h-8 items-center truncate text-sm text-base-content/55"
+      >
+        Client<span class="ml-0.5 text-error">*</span>
+      </label>
 
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label
-            for={@form[:client_id].id}
-            class="mb-1.5 block text-xs font-medium text-base-content/60"
-          >
-            Client Name<span class="ml-0.5 text-error">*</span>
-          </label>
-
-          <div class="flex gap-2">
-            <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-              <div class="relative">
-                <.icon
-                  name="hero-magnifying-glass"
-                  class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
-                />
-                <%!-- phx-keyup with no name, not a nested form: a nested form would end the document form early. --%>
-                <input
-                  type="text"
-                  id="client-picker-search"
-                  value={@client_search}
-                  phx-keyup="search_clients"
-                  phx-debounce="300"
-                  placeholder="Search clients by name, GSTIN or email..."
-                  class={filter_input_class()}
-                />
-              </div>
-
-              <select
-                id={@form[:client_id].id}
-                name={@form[:client_id].name}
-                class={form_select_class()}
-              >
-                <option value="">Select a client</option>
-
-                <option
-                  :for={client <- @clients}
-                  value={client.id}
-                  selected={to_string(@form[:client_id].value) == to_string(client.id)}
-                >
-                  {client.name}
-                </option>
-              </select>
-            </div>
-
-            <.link
-              navigate={~p"/clients/new"}
-              class={[secondary_button_class(), "shrink-0 self-end"]}
-              title="Add a new client"
-            >
-              <.icon name="hero-plus" class="size-4" />
-            </.link>
+      <div class="min-w-0 space-y-1">
+        <div class="flex gap-1">
+          <div class="relative min-w-0 flex-1">
+            <.icon
+              name="hero-magnifying-glass"
+              class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
+            />
+            <%!-- phx-keyup with no name, not a nested form: a nested form would end the document form early. --%>
+            <input
+              type="text"
+              id="client-picker-search"
+              value={@client_search}
+              phx-keyup="search_clients"
+              phx-target={@target}
+              phx-debounce="300"
+              placeholder="Search by name, GSTIN or email..."
+              aria-label="Search clients"
+              class={filter_input_class()}
+            />
           </div>
 
-          <p :if={@clients == [] and @client_search == ""} class="mt-1 text-2xs text-base-content/45">
-            No clients yet — add one first, or type the details in below.
-          </p>
-
-          <p :if={@clients == [] and @client_search != ""} class="mt-1 text-2xs text-base-content/45">
-            No clients match &ldquo;{@client_search}&rdquo;.
-          </p>
-
-          <p :if={@truncated?} class="mt-1 text-2xs text-base-content/45">
-            Showing the first {Clients.picker_limit()} — search to narrow them down.
-          </p>
+          <.link
+            navigate={~p"/clients/new"}
+            class={[secondary_button_class(), "shrink-0"]}
+            title="Add a new client"
+            aria-label="Add a new client"
+          >
+            <.icon name="hero-plus" class="size-4" />
+          </.link>
         </div>
 
-        <.field
-          :if={!@vat?}
-          field={@form[:client_state]}
-          label="State"
-          type="select"
-          prompt="Select state"
-          options={EWayBillForm.states()}
-        />
-        <.field
-          :if={@vat?}
-          field={@form[:client_state]}
-          label="Region / Emirate"
-          maxlength="80"
-        /> <.field field={@form[:client_name]} label="Client Name" required />
-        <.field
-          :if={!@vat?}
-          field={@form[:client_gstin]}
-          label="GSTIN"
-          placeholder="27AABCA1234A1Z5"
-          hint={
-            cond do
-              @form[:client_gstin].value not in [nil, ""] -> nil
-              @form[:reverse_charge].value in [true, "true"] -> "Required for reverse charge."
-              true -> @gstin_hint
-            end
-          }
-        />
-        <.field
-          :if={@vat?}
-          field={@form[:client_tax_number]}
-          label="VAT No. / TRN"
-          maxlength="30"
-          hint={
-            if @form[:reverse_charge].value in [true, "true"],
-              do: "Needed on a reverse-charge #{@form.name}."
-          }
-        />
-        <.field
-          field={@form[:client_billing_address]}
-          label="Billing Address"
-          type="textarea"
-          rows="4"
-        />
-        <div class="space-y-3">
-          <.field
-            :if={!@vat?}
-            field={@form[:client_pan]}
-            label="PAN"
-            placeholder="AABCA1234A"
-          />
-          <.field field={@form[:client_email]} label="Email" type="email" />
-        </div>
+        <select id={@form[:client_id].id} name={@form[:client_id].name} class={form_select_class()}>
+          <option value="">Select a client</option>
+
+          <option
+            :for={client <- @clients}
+            value={client.id}
+            selected={to_string(@form[:client_id].value) == to_string(client.id)}
+          >
+            {client.name}
+          </option>
+        </select>
+
+        <p :if={@clients == [] and @client_search == ""} class="text-2xs text-base-content/45">
+          No clients yet — add one first, or type the details in below.
+        </p>
+
+        <p :if={@clients == [] and @client_search != ""} class="text-2xs text-base-content/45">
+          No clients match &ldquo;{@client_search}&rdquo;.
+        </p>
+
+        <p :if={@truncated?} class="text-2xs text-base-content/45">
+          Showing the first {Clients.picker_limit()} — search to narrow them down.
+        </p>
       </div>
-    </.card>
+    </div>
+
+    <.field field={@form[:client_name]} label="Client Name" layout="row" required />
+    <.field
+      :if={!@vat?}
+      field={@form[:client_gstin]}
+      label="GSTIN"
+      layout="row"
+      placeholder="27AABCA1234A1Z5"
+      hint={
+        cond do
+          @form[:client_gstin].value not in [nil, ""] -> nil
+          @form[:reverse_charge].value in [true, "true"] -> "Required for reverse charge."
+          true -> @gstin_hint
+        end
+      }
+    />
+    <.field
+      :if={@vat?}
+      field={@form[:client_tax_number]}
+      label="VAT No. / TRN"
+      layout="row"
+      maxlength="30"
+      hint={
+        if @form[:reverse_charge].value in [true, "true"],
+          do: "Needed on a reverse-charge #{@form.name}."
+      }
+    />
+    <.field
+      :if={!@vat?}
+      field={@form[:client_state]}
+      label="State"
+      layout="row"
+      type="select"
+      prompt="Select state"
+      options={EWayBillForm.states()}
+    />
+    <.field
+      :if={@vat?}
+      field={@form[:client_state]}
+      label="Region / Emirate"
+      layout="row"
+      maxlength="80"
+    />
+    <.field
+      field={@form[:client_billing_address]}
+      label="Billing Address"
+      layout="row"
+      type="textarea"
+      rows="3"
+    />
+    <.field
+      :if={!@vat?}
+      field={@form[:client_pan]}
+      label="PAN"
+      layout="row"
+      placeholder="AABCA1234A"
+    />
+    <.field field={@form[:client_email]} label="Email" layout="row" type="email" />
     """
   end
 
   attr :form, Phoenix.HTML.Form, required: true
-  attr :step, :integer, default: 3
   attr :vat?, :boolean, required: true
   attr :tax_rates, :list, required: true
   attr :currency, :string, required: true
@@ -193,254 +295,264 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
     default: nil,
     doc: "HSN/SAC suggestion state (`QuantumBillingWeb.HsnSuggestions`); nil turns them off"
 
-  @doc "Card: the lines, with add, remove and a live amount per line."
+  attr :target, :any, default: nil, doc: "the `phx-target` for its events, inside a LiveComponent"
+
+  @doc """
+  The lines, with add, remove and a live amount per line. One set of inputs,
+  laid out by the section's own width: a card per line in the narrow panel,
+  table columns once there is room (the expanded panel).
+  """
   def items_section(assigns) do
     ~H"""
-    <.card padding="p-4">
-      <.step_heading step={@step} title="Item Details" />
+    <div class="@container px-2">
+      <div
+        aria-hidden="true"
+        class={[
+          item_grid_class(@vat?),
+          "hidden h-8 items-center border-b border-base-300 text-xs text-base-content/55 @3xl:grid"
+        ]}
+      >
+        <span>S.No</span>
+        <span>Item / Description<span class="ml-0.5 text-error">*</span></span>
+        <span>{if @vat?, do: "Item Code", else: "HSN / SAC"}</span>
+        <span>Qty</span>
+        <span>Unit</span>
+        <span>Rate ({currency_symbol(@currency)})</span>
+        <span>{if @vat?, do: "VAT", else: "Tax (%)"}</span>
+        <span class="text-right">Amount ({currency_symbol(@currency)})</span>
+        <span></span>
+      </div>
 
-      <div class="overflow-x-auto">
-        <table class="w-full">
-          <thead>
-            <tr class={table_head_class()}>
-              <th class="w-12 pr-2 text-left">S.No</th>
+      <%!-- inputs_for keeps stored row ids (no duplicate rows on edit).
+           phx-hook must be a plain string: LiveView only expands ".HsnSuggest" to the
+           full hook name then. The hook does nothing while no HSN/SAC panel is open
+           (always, on a VAT form). --%>
+      <div id={"#{@form.name}-items"} phx-hook=".HsnSuggest" class="space-y-2 @3xl:space-y-0">
+        <.inputs_for :let={item_f} field={@form[:items]} skip_hidden>
+          <div
+            id={"#{@form.name}-item-#{item_f.index}"}
+            data-item-row
+            class={[
+              item_grid_class(@vat?),
+              "rounded-box border border-base-300 bg-base-100 p-2.5",
+              "@3xl:rounded-none @3xl:border-0 @3xl:border-b @3xl:bg-transparent @3xl:px-0 @3xl:py-2"
+            ]}
+          >
+            <span class="hidden h-8 items-center text-sm text-base-content/45 @3xl:col-start-1 @3xl:row-start-1 @3xl:flex">
+              {item_f.index + 1}
+            </span>
 
-              <th class="pr-2 text-left">
-                Item / Description<span class="ml-0.5 text-error">*</span>
-              </th>
+            <div class="col-span-5 min-w-0 @3xl:col-span-1 @3xl:col-start-2 @3xl:row-start-1">
+              <input
+                :for={{name, value} <- item_f.hidden}
+                type="hidden"
+                name={"#{item_f.name}[#{name}]"}
+                value={value}
+              />
+              <input type="hidden" name={"#{@form.name}[items_sort][]"} value={item_f.index} />
+              <input type="hidden" name={item_f[:position].name} value={item_f.index} />
+              <label for={item_f[:description].id} class={item_label_class()}>
+                Item {item_f.index + 1}<span class="ml-0.5 text-error">*</span>
+              </label>
+              <input
+                type="text"
+                id={item_f[:description].id}
+                name={item_f[:description].name}
+                value={item_f[:description].value}
+                placeholder="Item or service"
+                required
+                phx-debounce={@hsn && "300"}
+                autocomplete={@hsn && "off"}
+                data-hsn-input={@hsn != nil}
+                class={form_input_class()}
+              />
+            </div>
 
-              <th class="w-28 pr-2 text-left">
+            <%!-- First line, right, on a card; the last column in the table. --%>
+            <div class="col-start-6 row-start-1 flex items-end justify-end @3xl:col-start-9 @3xl:h-8 @3xl:items-center">
+              <label
+                id={"#{@form.name}-item-remove-#{item_f.index}"}
+                class={[row_action_class(), "cursor-pointer"]}
+                title="Remove item"
+              >
+                <span class="sr-only">Remove item {item_f.index + 1}</span>
+                <input
+                  type="checkbox"
+                  name={"#{@form.name}[items_drop][]"}
+                  value={item_f.index}
+                  class="hidden"
+                /> <.icon name="hero-trash" class="size-4" />
+              </label>
+            </div>
+
+            <div class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-3 @3xl:row-start-1">
+              <label for={item_f[:hsn_sac].id} class={item_label_class()}>
                 {if @vat?, do: "Item Code", else: "HSN / SAC"}
-              </th>
+              </label>
+              <input
+                type="text"
+                id={item_f[:hsn_sac].id}
+                name={item_f[:hsn_sac].name}
+                value={item_f[:hsn_sac].value}
+                placeholder={if @vat?, do: nil, else: "e.g. 9401"}
+                phx-debounce={@hsn && "300"}
+                autocomplete={@hsn && "off"}
+                aria-describedby={@hsn && "#{@form.name}-hsn-note-#{item_f.index}"}
+                data-hsn-input={@hsn != nil}
+                class={form_input_class()}
+              />
+              <.hsn_assist :if={@hsn} hsn={@hsn} form={@form} index={to_string(item_f.index)} />
+            </div>
 
-              <th class="w-20 pr-2 text-left">Qty</th>
+            <div class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-4 @3xl:row-start-1">
+              <label for={item_f[:quantity].id} class={item_label_class()}>Qty</label>
+              <input
+                type="number"
+                min="0.001"
+                step="0.001"
+                id={item_f[:quantity].id}
+                name={item_f[:quantity].name}
+                value={quantity(item_f[:quantity].value)}
+                class={form_input_class()}
+              />
+            </div>
 
-              <th class="w-24 pr-2 text-left">Unit</th>
+            <div class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-5 @3xl:row-start-1">
+              <label for={item_f[:unit].id} class={item_label_class()}>Unit</label>
+              <select id={item_f[:unit].id} name={item_f[:unit].name} class={form_select_class()}>
+                <option
+                  :for={unit <- InvoiceItem.units()}
+                  value={unit}
+                  selected={item_f[:unit].value == unit}
+                >
+                  {unit}
+                </option>
+              </select>
+            </div>
 
-              <th class="w-28 pr-2 text-left">Rate ({currency_symbol(@currency)})</th>
-
-              <th class={["pr-2 text-left", if(@vat?, do: "w-36", else: "w-24")]}>
-                {if @vat?, do: "VAT", else: "Tax (%)"}
-              </th>
-
-              <th class="w-32 pr-2">Amount ({currency_symbol(@currency)})</th>
-
-              <th class="w-10 text-right">
-                <span class="sr-only">Remove</span>
-              </th>
-            </tr>
-          </thead>
-
-          <%!-- inputs_for keeps stored row ids (no duplicate rows on edit); skip_hidden because an input is invalid directly in tbody.
-               phx-hook must be a plain string: LiveView only expands ".HsnSuggest" to the
-               full hook name then. The hook does nothing while no HSN/SAC panel is open
-               (always, on a VAT form). --%>
-          <tbody id={"#{@form.name}-items"} phx-hook=".HsnSuggest">
-            <.inputs_for :let={item_f} field={@form[:items]} skip_hidden>
-              <tr
-                id={"#{@form.name}-item-#{item_f.index}"}
-                class={[table_row_class(), @item_definitions != [] && "border-b-0"]}
+            <%!-- A bare input like its neighbours: no wrapper margin, no typing delay. --%>
+            <div class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-6 @3xl:row-start-1">
+              <label for={item_f[:rate].id} class={item_label_class()}>
+                Rate ({currency_symbol(@currency)})
+              </label>
+              <input
+                type="number"
+                min="0"
+                step={QuantumBilling.Currency.step(@currency)}
+                id={item_f[:rate].id}
+                name={item_f[:rate].name}
+                value={money_input(item_f[:rate].value, @currency)}
+                aria-label="Unit rate"
+                aria-invalid={rate_errors(item_f) != [] && "true"}
+                class={[form_input_class(), rate_errors(item_f) != [] && form_error_class()]}
+              />
+              <p
+                :for={msg <- rate_errors(item_f)}
+                class="qb-field-error mt-1 flex items-center gap-1 text-2xs text-error"
               >
-                <td class="py-2 pr-2 align-top text-sm text-base-content/45">
-                  {item_f.index + 1}
-                </td>
+                <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" /> {msg}
+              </p>
+            </div>
 
-                <td class="py-2 pr-2 align-top">
-                  <input
-                    :for={{name, value} <- item_f.hidden}
-                    type="hidden"
-                    name={"#{item_f.name}[#{name}]"}
-                    value={value}
-                  />
-                  <input type="hidden" name={"#{@form.name}[items_sort][]"} value={item_f.index} />
-                  <input type="hidden" name={item_f[:position].name} value={item_f.index} />
-                  <input
-                    type="text"
-                    id={item_f[:description].id}
-                    name={item_f[:description].name}
-                    value={item_f[:description].value}
-                    placeholder="Item or service"
-                    required
-                    phx-debounce={@hsn && "300"}
-                    autocomplete={@hsn && "off"}
-                    data-hsn-input={@hsn != nil}
-                    class={form_input_class()}
-                  />
-                </td>
-
-                <td class="py-2 pr-2 align-top">
-                  <input
-                    type="text"
-                    id={item_f[:hsn_sac].id}
-                    name={item_f[:hsn_sac].name}
-                    value={item_f[:hsn_sac].value}
-                    placeholder={if @vat?, do: nil, else: "e.g. 9401"}
-                    phx-debounce={@hsn && "300"}
-                    autocomplete={@hsn && "off"}
-                    aria-describedby={@hsn && "#{@form.name}-hsn-note-#{item_f.index}"}
-                    data-hsn-input={@hsn != nil}
-                    class={form_input_class()}
-                  />
-                  <.hsn_assist :if={@hsn} hsn={@hsn} form={@form} index={to_string(item_f.index)} />
-                </td>
-
-                <td class="py-2 pr-2 align-top">
-                  <input
-                    type="number"
-                    min="0.001"
-                    step="0.001"
-                    id={item_f[:quantity].id}
-                    name={item_f[:quantity].name}
-                    value={quantity(item_f[:quantity].value)}
-                    class={form_input_class()}
-                  />
-                </td>
-
-                <td class="py-2 pr-2 align-top">
-                  <select id={item_f[:unit].id} name={item_f[:unit].name} class={form_select_class()}>
-                    <option
-                      :for={unit <- InvoiceItem.units()}
-                      value={unit}
-                      selected={item_f[:unit].value == unit}
-                    >
-                      {unit}
-                    </option>
-                  </select>
-                </td>
-
-                <%!-- A bare input like its neighbours: no wrapper margin, no typing delay. --%>
-                <td class="py-2 pr-2 align-top">
-                  <input
-                    type="number"
-                    min="0"
-                    step={QuantumBilling.Currency.step(@currency)}
-                    id={item_f[:rate].id}
-                    name={item_f[:rate].name}
-                    value={money_input(item_f[:rate].value, @currency)}
-                    aria-label="Unit rate"
-                    aria-invalid={rate_errors(item_f) != [] && "true"}
-                    class={[form_input_class(), rate_errors(item_f) != [] && form_error_class()]}
-                  />
-                  <p
-                    :for={msg <- rate_errors(item_f)}
-                    class="qb-field-error mt-1 flex items-center gap-1 text-2xs text-error"
-                  >
-                    <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" /> {msg}
-                  </p>
-                </td>
-
-                <td :if={@vat?} class="py-2 pr-2 align-top">
-                  <select
-                    id={item_f[:tax_rate_id].id}
-                    name={item_f[:tax_rate_id].name}
-                    class={[
-                      form_select_class(),
-                      item_f[:tax_rate_id].errors != [] && form_error_class()
-                    ]}
-                  >
-                    <option :if={@tax_rates == []} value="">Add a rate in Settings</option>
-                    <option
-                      :for={rate <- @tax_rates}
-                      :if={is_nil(rate.archived_at) or selected_rate?(item_f, rate)}
-                      value={rate.id}
-                      selected={selected_rate?(item_f, rate)}
-                    >
-                      {TaxRate.label(rate)}{if rate.archived_at, do: " (archived)"}
-                    </option>
-                  </select>
-                  <p
-                    :for={{msg, _opts} <- item_f[:tax_rate_id].errors}
-                    class="mt-1 text-2xs text-error"
-                  >
-                    {msg}
-                  </p>
-                </td>
-
-                <td :if={!@vat?} class="py-2 pr-2 align-top">
-                  <select
-                    id={item_f[:tax_rate].id}
-                    name={item_f[:tax_rate].name}
-                    class={form_select_class()}
-                  >
-                    <option
-                      :for={rate <- Organization.gst_rates()}
-                      value={rate}
-                      selected={to_string(item_f[:tax_rate].value) == to_string(rate)}
-                    >
-                      {rate}%
-                    </option>
-                  </select>
-                </td>
-
-                <td class="py-2 pr-2 align-middle">
-                  <.line_amount
-                    prefix={@form.name}
-                    item={item_f.source}
-                    summary={@summary}
-                    index={item_f.index}
-                    currency={@currency}
-                  />
-                </td>
-
-                <td class="py-2 text-right align-middle">
-                  <label
-                    id={"#{@form.name}-item-remove-#{item_f.index}"}
-                    class={[row_action_class(), "ml-auto cursor-pointer"]}
-                  >
-                    <span class="sr-only">Remove item {item_f.index + 1}</span>
-                    <input
-                      type="checkbox"
-                      name={"#{@form.name}[items_drop][]"}
-                      value={item_f.index}
-                      class="hidden"
-                    /> <.icon name="hero-trash" class="size-4" />
-                  </label>
-                </td>
-              </tr>
-              <%!-- A row of its own, full width: inside the HSN cell the list would be
-                   clipped by the table's horizontal scroll. --%>
-              <tr
-                :if={@hsn && hsn_row?(@hsn, to_string(item_f.index))}
-                id={"#{@form.name}-hsn-row-#{item_f.index}"}
+            <div
+              :if={@vat?}
+              class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-7 @3xl:row-start-1"
+            >
+              <label for={item_f[:tax_rate_id].id} class={item_label_class()}>VAT</label>
+              <select
+                id={item_f[:tax_rate_id].id}
+                name={item_f[:tax_rate_id].name}
+                class={[
+                  form_select_class(),
+                  item_f[:tax_rate_id].errors != [] && form_error_class()
+                ]}
               >
-                <td colspan="9" class="pb-3">
-                  <p
-                    :if={notice_for(@hsn.notice, to_string(item_f.index))}
-                    aria-hidden="true"
-                    class="ml-12 rounded-field bg-warning/10 px-2 py-1 text-xs text-base-content/70"
-                  >
-                    <.icon name="hero-light-bulb" class="mr-1 size-3.5 align-text-bottom" />{notice_for(
-                      @hsn.notice,
-                      to_string(item_f.index)
-                    )}
-                  </p>
-                  <.hsn_panel
-                    :if={hsn_panel_open?(@hsn, to_string(item_f.index))}
-                    hsn={@hsn}
-                    form={@form}
-                    index={to_string(item_f.index)}
-                    code={item_f[:hsn_sac].value}
-                    rate={item_f[:tax_rate].value}
-                  />
-                </td>
-              </tr>
-              <tr
-                :if={@item_definitions != []}
-                id={"#{@form.name}-item-fields-#{item_f.index}"}
-                class={table_row_class()}
+                <option :if={@tax_rates == []} value="">Add a rate in Settings</option>
+                <option
+                  :for={rate <- @tax_rates}
+                  :if={is_nil(rate.archived_at) or selected_rate?(item_f, rate)}
+                  value={rate.id}
+                  selected={selected_rate?(item_f, rate)}
+                >
+                  {TaxRate.label(rate)}{if rate.archived_at, do: " (archived)"}
+                </option>
+              </select>
+              <p :for={{msg, _opts} <- item_f[:tax_rate_id].errors} class="mt-1 text-2xs text-error">
+                {msg}
+              </p>
+            </div>
+
+            <div
+              :if={!@vat?}
+              class="col-span-2 min-w-0 @3xl:col-span-1 @3xl:col-start-7 @3xl:row-start-1"
+            >
+              <label for={item_f[:tax_rate].id} class={item_label_class()}>Tax (%)</label>
+              <select
+                id={item_f[:tax_rate].id}
+                name={item_f[:tax_rate].name}
+                class={form_select_class()}
               >
-                <td></td>
-                <td colspan="8" class="pb-3 pr-2">
-                  <.custom_inputs
-                    form={item_f}
-                    definitions={@item_definitions}
-                    class="grid grid-cols-2 gap-2 rounded-field bg-base-200/50 p-2.5 sm:grid-cols-4"
-                  />
-                </td>
-              </tr>
-            </.inputs_for>
-          </tbody>
-        </table>
+                <option
+                  :for={rate <- Organization.gst_rates()}
+                  value={rate}
+                  selected={to_string(item_f[:tax_rate].value) == to_string(rate)}
+                >
+                  {rate}%
+                </option>
+              </select>
+            </div>
+
+            <div class="col-span-2 min-w-0 text-right @3xl:col-span-1 @3xl:col-start-8 @3xl:row-start-1 @3xl:pt-1">
+              <span class={item_label_class()}>Amount</span>
+              <.line_amount
+                prefix={@form.name}
+                item={item_f.source}
+                summary={@summary}
+                index={item_f.index}
+                currency={@currency}
+              />
+            </div>
+
+            <%!-- Full width under the line, so the list is never squeezed into the HSN cell. --%>
+            <div
+              :if={@hsn && hsn_row?(@hsn, to_string(item_f.index))}
+              id={"#{@form.name}-hsn-row-#{item_f.index}"}
+              class="col-span-full"
+            >
+              <p
+                :if={notice_for(@hsn.notice, to_string(item_f.index))}
+                aria-hidden="true"
+                class="rounded-field bg-warning/10 px-2 py-1 text-xs text-base-content/70 @3xl:ml-9"
+              >
+                <.icon name="hero-light-bulb" class="mr-1 size-3.5 align-text-bottom" />{notice_for(
+                  @hsn.notice,
+                  to_string(item_f.index)
+                )}
+              </p>
+              <.hsn_panel
+                :if={hsn_panel_open?(@hsn, to_string(item_f.index))}
+                hsn={@hsn}
+                form={@form}
+                index={to_string(item_f.index)}
+                code={item_f[:hsn_sac].value}
+                rate={item_f[:tax_rate].value}
+                target={@target}
+              />
+            </div>
+
+            <div
+              :if={@item_definitions != []}
+              id={"#{@form.name}-item-fields-#{item_f.index}"}
+              class="col-span-full @3xl:pl-9"
+            >
+              <.custom_inputs
+                form={item_f}
+                definitions={@item_definitions}
+                class="grid grid-cols-2 gap-2 rounded-field bg-base-200/50 p-2.5 @xl:grid-cols-4"
+              />
+            </div>
+          </div>
+        </.inputs_for>
       </div>
 
       <%!-- The <tbody> hook above. Extracted at compile time; renders nothing. --%>
@@ -452,7 +564,8 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         //   * Enter picks the focused suggestion (they are buttons). In the
         //     search box it moves to the first result and never submits, so
         //     it cannot save the document.
-        //   * Escape closes the suggestions.
+        //   * Escape closes the suggestions, and only them: it stops there, so
+        //     the side panel's own Escape doesn't close the document as well.
         export default {
           mounted() {
             this.el.addEventListener("keydown", (event) => {
@@ -460,7 +573,9 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
               if (event.key === "Escape") {
                 event.preventDefault()
-                this.pushEvent("close_hsn", {})
+                event.stopPropagation()
+                // To whatever owns the rows: the LiveView, or the form's LiveComponent.
+                this.pushEventTo(this.el, "close_hsn", {})
                 return
               }
 
@@ -493,13 +608,31 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" />{msg}
       </p>
 
-      <label id={"#{@form.name}-item-add"} class={[secondary_button_class(), "mt-4 cursor-pointer"]}>
+      <label
+        id={"#{@form.name}-item-add"}
+        class="mt-2 flex h-8 cursor-pointer items-center gap-1.5 rounded-field px-2 text-sm text-base-content/50 transition-colors hover:bg-base-200 hover:text-base-content"
+      >
         <input type="checkbox" name={"#{@form.name}[items_sort][]"} value="new" class="hidden" />
         <.icon name="hero-plus" class="size-4" /> Add New Item
       </label>
-    </.card>
+    </div>
     """
   end
+
+  # Literal strings, so Tailwind sees them. Six columns make a line's card;
+  # at @3xl the cells line up as table columns.
+  defp item_grid_class(true = _vat?),
+    do:
+      "grid grid-cols-6 gap-x-2 gap-y-1.5 " <>
+        "@3xl:grid-cols-[1.75rem_minmax(0,1fr)_6.5rem_4.5rem_5.5rem_6.5rem_8rem_7rem_1.75rem] @3xl:gap-y-0"
+
+  defp item_grid_class(false),
+    do:
+      "grid grid-cols-6 gap-x-2 gap-y-1.5 " <>
+        "@3xl:grid-cols-[1.75rem_minmax(0,1fr)_6.5rem_4.5rem_5.5rem_6.5rem_5.5rem_7rem_1.75rem] @3xl:gap-y-0"
+
+  # A cell's label on a card; read out only, once the header row shows.
+  defp item_label_class, do: "mb-0.5 block text-2xs text-base-content/50 @3xl:sr-only"
 
   attr :prefix, :string, required: true
   attr :title, :string, required: true
@@ -701,6 +834,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :index, :string, required: true
   attr :code, :any, default: nil, doc: "the row's HSN/SAC as it is now"
   attr :rate, :any, default: nil, doc: "the row's GST rate as it is now"
+  attr :target, :any, default: nil
 
   # The suggestions for a row, or its "Find HSN/SAC" search.
   defp hsn_panel(assigns) do
@@ -710,7 +844,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
     <div
       id={"#{@form.name}-hsn-panel-#{@index}"}
       data-hsn-panel
-      class="ml-12 max-w-xl rounded-box border border-base-300 bg-base-100 p-2 shadow-sm"
+      class="max-w-xl rounded-box border border-base-300 bg-base-100 p-2 shadow-sm @3xl:ml-9"
     >
       <%= if @lookup? do %>
         <label for={"#{@form.name}-hsn-lookup-#{@index}"} class="sr-only">
@@ -735,6 +869,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           index={@index}
           code={@code}
           rate={@rate}
+          target={@target}
         />
         <p
           :if={
@@ -756,6 +891,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           index={@index}
           code={@code}
           rate={@rate}
+          target={@target}
         />
         <p :if={@hsn.list == []} class="px-1 py-2 text-xs text-base-content/60">
           No match. Nothing has been filled in.
@@ -769,6 +905,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           id={"#{@form.name}-hsn-find-#{@index}"}
           phx-click="hsn_lookup_open"
           phx-value-index={@index}
+          phx-target={@target}
           class="font-semibold text-primary hover:underline"
         >
           Find HSN/SAC
@@ -785,6 +922,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         <button
           type="button"
           phx-click="close_hsn"
+          phx-target={@target}
           class="text-base-content/60 hover:text-base-content"
         >
           Close <span class="sr-only">suggestions</span>
@@ -805,6 +943,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :index, :string, required: true
   attr :code, :any, required: true
   attr :rate, :any, required: true
+  attr :target, :any, default: nil
 
   # A pick that would replace a code or rate the user did not get from a
   # suggestion asks first (`HsnSuggestions.confirm_pick?/5`).
@@ -823,6 +962,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           aria-selected="false"
           data-hsn-option
           phx-click="pick_hsn"
+          phx-target={@target}
           phx-value-index={@index}
           phx-value-code={option.code}
           phx-value-rate={option.rate}

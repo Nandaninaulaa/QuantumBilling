@@ -96,16 +96,25 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
   end
 
   describe "page" do
-    test "renders every numbered section", %{conn: conn} do
-      {:ok, _view, html} = live(conn, ~p"/invoices/new")
+    test "renders every section", %{conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/invoices/new")
 
       assert html =~ "Create New GST Invoice"
-      assert html =~ "Invoice Details"
-      assert html =~ "Client Details"
-      assert html =~ "Item Details"
-      assert html =~ "Additional Information"
+
+      for section <- ~w(details client items notes) do
+        assert has_element?(view, "#invoice-section-#{section}")
+      end
+
       assert html =~ "Invoice Summary"
       assert html =~ "From (Your Company)"
+    end
+
+    test "opens as a narrow side panel, with Expand to widen it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      assert has_element?(view, "#invoice-panel")
+      refute has_element?(view, "#invoice-panel[data-expanded]")
+      assert has_element?(view, "#invoice-panel-expand")
     end
 
     test "shows the number that will be assigned", %{conn: conn} do
@@ -212,7 +221,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
     defp rows(html) do
       html
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#invoice-items tr[id^=invoice-item-]")
+      |> LazyHTML.query("#invoice-items [data-item-row]")
       |> Enum.count()
     end
 
@@ -226,7 +235,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       added =
-        render_change(view, "validate", %{
+        render_change(element(view, "#invoice-form"), %{
           "invoice" =>
             valid_params(%{
               "items_sort" => ["0", "new"],
@@ -245,12 +254,12 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         "items_sort" => ["0", "1"]
       }
 
-      two = render_change(view, "validate", %{"invoice" => valid_params(two_rows)})
+      two = render_change(element(view, "#invoice-form"), %{"invoice" => valid_params(two_rows)})
       assert rows(two) == 2
       assert two =~ "Second"
 
       one =
-        render_change(view, "validate", %{
+        render_change(element(view, "#invoice-form"), %{
           "invoice" => valid_params(Map.put(two_rows, "items_drop", ["1"]))
         })
 
@@ -262,7 +271,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       html =
-        render_change(view, "validate", %{
+        render_change(element(view, "#invoice-form"), %{
           "invoice" =>
             valid_params(%{
               "items" => %{"0" => line("First", "50000", 0), "1" => line("Second", "10000", 1)},
@@ -302,8 +311,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       render_change(
-        view,
-        "validate",
+        element(view, "#invoice-form"),
         with_lines([
           taxed_line("Consulting", "12", "3000", "18", 0),
           taxed_line("Cables", "23", "30", "18", 1)
@@ -331,8 +339,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
             {"0", "₹36,000.00", "₹0.00"}
           ] do
         render_change(
-          view,
-          "validate",
+          element(view, "#invoice-form"),
           with_lines([taxed_line("Consulting", "12", "3000", tax_rate, 0)])
         )
 
@@ -351,8 +358,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       render_change(
-        view,
-        "validate",
+        element(view, "#invoice-form"),
         with_lines([
           taxed_line("Services", "1", "1000", "18", 0),
           taxed_line("Goods", "1", "1000", "5", 1)
@@ -369,14 +375,16 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
     test "a row with no rate yet comes to nothing rather than crashing", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-      render_change(view, "validate", with_lines([taxed_line("Consulting", "12", "", "18", 0)]))
+      render_change(
+        element(view, "#invoice-form"),
+        with_lines([taxed_line("Consulting", "12", "", "18", 0)])
+      )
 
       assert has_element?(view, "#invoice-item-amount-0", "₹0.00")
       assert has_element?(view, "#invoice-item-tax-0", "₹0.00")
 
       render_change(
-        view,
-        "validate",
+        element(view, "#invoice-form"),
         with_lines([taxed_line("Consulting", "12", "abc", "18", 0)])
       )
 
@@ -568,7 +576,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       html =
-        render_change(view, "validate", %{
+        render_change(element(view, "#invoice-form"), %{
           "invoice" =>
             valid_params(%{
               "client_id" => to_string(client.id),
@@ -588,14 +596,14 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       # First change selects the client and copies its details in.
-      render_change(view, "validate", %{
+      render_change(element(view, "#invoice-form"), %{
         "invoice" => valid_params(%{"client_id" => to_string(client.id)})
       })
 
       # Second change keeps the same client but renames it by hand. The copy
       # must not run again and undo that edit.
       html =
-        render_change(view, "validate", %{
+        render_change(element(view, "#invoice-form"), %{
           "invoice" =>
             valid_params(%{
               "client_id" => to_string(client.id),
@@ -612,7 +620,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       client = create_client()
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-      render_change(view, "validate", %{
+      render_change(element(view, "#invoice-form"), %{
         "invoice" => valid_params(%{"client_id" => to_string(client.id), "client_gstin" => ""})
       })
 
@@ -951,7 +959,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
               "due_date" => "2024-01-01"
             })
         })
-        |> render_change()
+        |> render_change(%{"_target" => ["invoice", "payment_terms"]})
 
       # 28 May + 15 days.
       assert html =~ "2024-06-12"
@@ -973,6 +981,25 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         |> render_change()
 
       assert html =~ "2024-07-15"
+    end
+
+    test "editing another field keeps a due date typed over the term", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      html =
+        view
+        |> form("#invoice-form", %{
+          "invoice" =>
+            valid_params(%{
+              "invoice_date" => "2024-05-28",
+              "payment_terms" => "Net 15 Days",
+              "due_date" => "2024-07-01"
+            })
+        })
+        |> render_change(%{"_target" => ["invoice", "remarks"]})
+
+      assert html =~ "2024-07-01"
+      refute html =~ "2024-06-12"
     end
   end
 end

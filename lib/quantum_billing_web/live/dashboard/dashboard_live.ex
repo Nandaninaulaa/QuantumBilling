@@ -33,7 +33,7 @@ defmodule QuantumBillingWeb.DashboardLive do
     today = Compliance.local_date()
     totals = Invoices.totals()
     month = Invoices.month_totals(today)
-    status_counts = Invoices.status_counts()
+    status_totals = Invoices.status_totals()
     chart_months = billed_months(Invoices.monthly_tax_split(6, today))
     obligations = Compliance.obligations(today)
     organization = Settings.get_organization()
@@ -41,6 +41,7 @@ defmodule QuantumBillingWeb.DashboardLive do
     year = Map.put(Reports.default_filters(Organization.vat?(organization)), :today, today)
     tax_rows = Reports.tax_rows(year)
     currency = Organization.currency_code(organization)
+    {donut_segments, donut_currency} = donut_segments(status_totals, currency)
 
     socket
     |> assign(:currency, currency)
@@ -52,8 +53,10 @@ defmodule QuantumBillingWeb.DashboardLive do
     |> assign(:chart_labels, Enum.map(chart_months, & &1.label))
     |> assign(:chart_max, chart_max(chart_months))
     |> assign(:chart_axis, chart_axis(chart_max(chart_months), currency))
-    |> assign(:donut_segments, donut_segments(status_counts))
-    |> assign(:donut_total, totals.count)
+    |> assign(:donut_segments, donut_segments)
+    |> assign(:donut_currency, donut_currency)
+    # The ring's own sum, so the centre and the legend always agree.
+    |> assign(:donut_total, Enum.sum_by(donut_segments, & &1.value))
     |> assign(:tax_rows, tax_rows)
     # Only the totals row means nothing was billed.
     |> assign(:has_tax_rows, Enum.any?(tax_rows, &(not &1.total?)))
@@ -165,9 +168,13 @@ defmodule QuantumBillingWeb.DashboardLive do
 
           <.donut_chart
             :if={@donut_segments != []}
+            id="dashboard-status-donut"
             segments={@donut_segments}
             total={@donut_total}
+            total_label="Invoices"
             palette={:color}
+            currency={@donut_currency}
+            show_percent
           />
           <.empty_state
             :if={@donut_segments == []}
@@ -186,8 +193,10 @@ defmodule QuantumBillingWeb.DashboardLive do
             <span class="text-xs text-base-content/45">{@period_label}</span>
           </div>
 
-          <div :if={@has_tax_rows} class="overflow-x-auto">
-            <table class="w-full">
+          <%!-- The table fills the card, and a filler row takes the spare height, so
+               the Total sits at the bottom of the box however tall Top Clients is. --%>
+          <div :if={@has_tax_rows} class="flex min-h-0 flex-1 flex-col overflow-x-auto">
+            <table class="h-full w-full">
               <thead>
                 <tr class={table_head_class()}>
                   <th class="pr-4 text-left">Tax Type</th>
@@ -201,27 +210,33 @@ defmodule QuantumBillingWeb.DashboardLive do
               </thead>
 
               <tbody>
-                <tr
+                <.tax_summary_row
                   :for={row <- @tax_rows}
-                  class={[table_row_class(), row.total? && "font-semibold [&>td]:underline"]}
+                  :if={not row.total?}
+                  row={row}
+                  currency={@currency}
+                  gst_columns?={@gst_columns?}
+                  vat_column?={@vat_column?}
+                />
+                <tr
+                  aria-hidden="true"
+                  class="h-full [&>td]:border-r [&>td]:border-base-300 [&>td:last-child]:border-r-0"
                 >
-                  <td class="py-2.5 pr-4">{row.label}</td>
-                  <td class="py-2.5 pr-4">{money(row.taxable_value, @currency, decimals: 2)}</td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.cgst} currency={@currency} />
-                  </td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.sgst} currency={@currency} />
-                  </td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.igst} currency={@currency} />
-                  </td>
-                  <td :if={@vat_column?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.vat} currency={@currency} />
-                  </td>
-                  <td class="py-2.5">{money(row.total_tax, @currency, decimals: 2)}</td>
+                  <td :for={_column <- 1..tax_column_count(@gst_columns?, @vat_column?)} />
                 </tr>
               </tbody>
+
+              <tfoot id="dashboard-tax-total">
+                <.tax_summary_row
+                  :for={row <- @tax_rows}
+                  :if={row.total?}
+                  row={row}
+                  currency={@currency}
+                  gst_columns?={@gst_columns?}
+                  vat_column?={@vat_column?}
+                  class="border-t border-base-300 bg-(--qb-head-bg) font-semibold [&>td]:border-t [&>td]:border-base-300"
+                />
+              </tfoot>
             </table>
           </div>
 
@@ -394,20 +409,81 @@ defmodule QuantumBillingWeb.DashboardLive do
     end
   end
 
-  defp donut_segments(status_counts) do
-    [
-      %{
-        label: "E-Invoice Generated",
-        value: status_counts["E-Invoice Generated"] || 0,
-        tone: :strong
-      },
-      %{label: "Draft", value: status_counts["Draft"] || 0, tone: :medium},
-      # :positive, not :soft, which is the failure red.
-      %{label: "Paid", value: status_counts["Paid"] || 0, tone: :positive},
-      %{label: "Credited", value: status_counts["Credited"] || 0, tone: :muted},
-      %{label: "Cancelled", value: status_counts["Cancelled"] || 0, tone: :faint}
-    ]
-    |> Enum.reject(&(&1.value == 0))
+  # Every invoice status, in the order an invoice moves through them. Adjacent
+  # colours are kept apart for colour-blind readers; the two greys are Draft and
+  # Cancelled, the states with nothing yet or nothing left to act on.
+  @donut_statuses [
+    {"Draft", :neutral},
+    {"Pending E-Invoice", :medium},
+    {"E-Invoice Generated", :strong},
+    {"Paid", :positive},
+    {"Credited", :muted},
+    {"E-Invoice Failed", :soft},
+    {"Cancelled", :faint}
+  ]
+
+  # Amounts show only when every invoice on the ring bills in one currency, and
+  # then in that currency; sums across currencies would mean nothing.
+  defp donut_segments(status_totals, org_currency) do
+    rows =
+      Enum.map(@donut_statuses, fn {status, tone} ->
+        {tone, status, Map.get(status_totals, status, %{count: 0, amounts: %{}})}
+      end)
+
+    currency =
+      case rows |> Enum.flat_map(fn {_, _, row} -> Map.keys(row.amounts) end) |> Enum.uniq() do
+        [] -> org_currency
+        [only] -> only
+        _several -> nil
+      end
+
+    segments =
+      rows
+      |> Enum.map(fn {tone, status, %{count: count, amounts: amounts}} ->
+        %{
+          label: status,
+          value: count,
+          amount: if(currency, do: Map.get(amounts, currency, 0)),
+          tone: tone,
+          href: ~p"/invoices?#{[status: status]}"
+        }
+      end)
+      |> Enum.reject(&(&1.value == 0))
+
+    {segments, currency}
+  end
+
+  attr :row, :map, required: true
+  attr :currency, :string, required: true
+  attr :gst_columns?, :boolean, required: true
+  attr :vat_column?, :boolean, required: true
+  attr :class, :string, default: nil
+
+  defp tax_summary_row(assigns) do
+    ~H"""
+    <tr class={[table_row_class(), @class]}>
+      <td class="py-2.5 pr-4">{@row.label}</td>
+      <td class="py-2.5 pr-4">{money(@row.taxable_value, @currency, decimals: 2)}</td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.cgst} currency={@currency} />
+      </td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.sgst} currency={@currency} />
+      </td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.igst} currency={@currency} />
+      </td>
+      <td :if={@vat_column?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.vat} currency={@currency} />
+      </td>
+      <td class="py-2.5">{money(@row.total_tax, @currency, decimals: 2)}</td>
+    </tr>
+    """
+  end
+
+  # Tax Type, Taxable Value and Total Tax, plus the tax columns in use.
+  defp tax_column_count(gst_columns?, vat_column?) do
+    3 + if(gst_columns?, do: 3, else: 0) + if(vat_column?, do: 1, else: 0)
   end
 
   defp export_period("This Financial Year"), do: "this financial year"

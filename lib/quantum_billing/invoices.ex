@@ -339,6 +339,29 @@ defmodule QuantumBilling.Invoices do
     |> Map.new()
   end
 
+  @doc """
+  How many invoices are in each status, and what they come to in each currency:
+  `%{status => %{count:, amounts: %{currency => minor units}}}`. Amounts in
+  different currencies are never added together.
+  """
+  def status_totals do
+    Invoice.kept()
+    |> group_by([i], [i.status, i.currency])
+    |> select(
+      [i],
+      {i.status, i.currency, count(i.id), type(coalesce(sum(i.grand_total), 0), :integer)}
+    )
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn {status, currency, count, amount}, acc ->
+      Map.update(
+        acc,
+        status,
+        %{count: count, amounts: %{currency => amount}},
+        fn row -> %{count: row.count + count, amounts: Map.put(row.amounts, currency, amount)} end
+      )
+    end)
+  end
+
   defp search_where(query, blank) when blank in [nil, ""], do: query
 
   defp search_where(query, search) do
@@ -668,8 +691,45 @@ defmodule QuantumBilling.Invoices do
 
   The number, company block and payee details never change. The layout snapshot is refreshed
   only while the invoice is a draft.
+
+  `draft_only: true` writes only if the invoice is still a kept Draft, checked
+  under a row lock held through the write, so a save made automatically (or
+  inline) can't land on an invoice another session issued or binned meanwhile:
+  `{:error, :not_draft}` or `{:error, :not_found}`. The stored row, not the
+  given struct, is what the change applies to.
   """
-  def update_invoice(%Invoice{} = invoice, attrs) do
+  def update_invoice(%Invoice{} = invoice, attrs, opts \\ []) do
+    result =
+      if Keyword.get(opts, :draft_only, false) do
+        Repo.transaction(fn ->
+          with %Invoice{} = locked <- lock_kept_invoice(invoice.id),
+               :ok <- check_draft(locked),
+               {:ok, written} <- write_invoice(locked, attrs) do
+            written
+          else
+            {:error, reason} -> Repo.rollback(reason)
+          end
+        end)
+      else
+        write_invoice(invoice, attrs)
+      end
+
+    case result do
+      {:ok, {invoice, changeset}} ->
+        broadcast_change(invoice, :invoice_changed)
+        Webhooks.publish("invoice.updated", invoice.id)
+        audit_update(changeset, invoice)
+        {:ok, Repo.preload(invoice, :items, force: true)}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp check_draft(%Invoice{status: "Draft"}), do: :ok
+  defp check_draft(%Invoice{}), do: {:error, :not_draft}
+
+  defp write_invoice(invoice, attrs) do
     changeset =
       invoice
       |> Repo.preload(:items)
@@ -679,18 +739,7 @@ defmodule QuantumBilling.Invoices do
       )
       |> DocumentCounter.keep_numbering_period(:invoice_date)
 
-    changeset
-    |> Repo.update()
-    |> case do
-      {:ok, invoice} ->
-        broadcast_change(invoice, :invoice_changed)
-        Webhooks.publish("invoice.updated", invoice.id)
-        audit_update(changeset, invoice)
-        {:ok, Repo.preload(invoice, :items, force: true)}
-
-      {:error, changeset} ->
-        {:error, changeset}
-    end
+    with {:ok, updated} <- Repo.update(changeset), do: {:ok, {updated, changeset}}
   end
 
   # The template's layout refreshes on every draft save, so alone it is not an edit.

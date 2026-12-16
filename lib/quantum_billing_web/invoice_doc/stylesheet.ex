@@ -8,24 +8,30 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
   """
 
   alias QuantumBillingWeb.InvoiceDoc.Document
+  alias QuantumBillingWeb.InvoiceDoc.Typefaces
 
   @doc """
   The stylesheet for `document`.
 
   Options:
 
-    * `:mode` - `:screen` (default) or `:print`, which adds the paper rules and `@page`
-    * `:fonts` - where a bilingual document's Arabic font loads from: `:url`
-      (default, the app's `/fonts`) or `:inline`, a `data:` URI for the PDF
-      renderer, which has no network
+    * `:mode` - `:screen` (default); `:print`, which adds the paper rules and
+      `@page`; or `:pdf`, for the server PDF, which sets its own `@page` and
+      takes only the letterhead's edge-to-edge print rules
+    * `:fonts` - where the bundled fonts (Inter, and a bilingual document's
+      Arabic) load from: `:url` (default, the app's `/fonts`) or `:inline`, a
+      `data:` URI for the PDF renderer, which has no network
   """
   @spec css(Document.t(), keyword()) :: binary()
   def css(%Document{page: page} = document, opts \\ []) do
     mode = Keyword.get(opts, :mode, :screen)
+    fonts = Keyword.get(opts, :fonts, :url)
 
-    base(page) <>
+    inter_faces(page, fonts) <>
+      base(page) <>
+      table_header_rules(page) <>
       sheet_rules(page) <>
-      bilingual_rules(document, Keyword.get(opts, :fonts, :url)) <>
+      bilingual_rules(document, fonts) <>
       mode_rules(mode, page) <> letterhead_print(mode, page)
   end
 
@@ -60,22 +66,53 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
 
   defp bilingual_rules(_document, _fonts), do: ""
 
-  defp arabic_font_src(file, :inline) do
+  defp arabic_font_src(file, fonts), do: font_src(file, fonts)
+
+  # Inter ships with the app, so a design set in it prints in it on any server.
+  # Declared only when used: the PDF then carries the font only when it needs it.
+  @inter_fonts [
+    {"inter-latin-ext.woff2",
+     "U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, " <>
+       "U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, " <>
+       "U+2113, U+2C60-2C7F, U+A720-A7FF"},
+    {"inter-latin.woff2",
+     "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, " <>
+       "U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, " <>
+       "U+FEFF, U+FFFD"}
+  ]
+
+  defp inter_faces(page, fonts) do
+    if "inter" in [page.font, Map.get(page, :heading_font)] do
+      Enum.map_join(@inter_fonts, "\n", fn {file, range} ->
+        ~s|@font-face { font-family: "QB Inter"; font-style: normal; font-weight: 100 900; | <>
+          ~s|font-display: block; src: url("#{font_src(file, fonts)}") format("woff2"); | <>
+          "unicode-range: #{range}; }"
+      end) <> "\n"
+    else
+      ""
+    end
+  end
+
+  defp font_src(file, :inline) do
     key = {__MODULE__, :font, file}
 
     # Read once per file; a missing file falls back to the URL and is not cached.
     with nil <- :persistent_term.get(key, nil),
          {:ok, bytes} <- File.read(Path.join(fonts_dir(), file)) do
-      src = "data:font/ttf;base64," <> Base.encode64(bytes)
+      src = "data:#{font_mime(file)};base64," <> Base.encode64(bytes)
       :persistent_term.put(key, src)
       src
     else
-      {:error, _reason} -> arabic_font_src(file, :url)
+      {:error, _reason} -> font_src(file, :url)
       src -> src
     end
   end
 
-  defp arabic_font_src(file, _url), do: "/fonts/" <> file
+  defp font_src(file, _url), do: "/fonts/" <> file
+
+  defp font_mime(file) do
+    if String.ends_with?(file, ".woff2"), do: "font/woff2", else: "font/ttf"
+  end
 
   defp fonts_dir, do: Application.app_dir(:quantum_billing, "priv/static/fonts")
 
@@ -93,10 +130,16 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
       --qb-heading-weight: #{heading_weight(page)};
       --qb-heading-color: #{heading_color(page)};
       --qb-heading-family: #{heading_stack(page)};
+      --qb-heading-case: #{heading_case(page)};
+      --qb-heading-caps: #{heading_caps(page)};
+      --qb-heading-tracking: #{heading_tracking(page)};
+      --qb-heading-style: #{heading_style(page)};
+      --qb-label-size: #{label_size(page)};
       max-width: 800px;
       margin: 0 auto;
       font-family: #{font_stack(page.font)};
-      font-size: #{page.base_font}px;
+      font-size: #{base_font(page)}px;
+      font-weight: #{body_weight(page)};
       line-height: #{line_height(page)};
       letter-spacing: #{body_tracking(page)};
       font-variant-numeric: #{numerals(page)};
@@ -121,7 +164,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     .qb-doc--right { text-align: right; }
 
     .qb-doc__label {
-      font-size: 9px;
+      font-size: var(--qb-label-size);
       text-transform: var(--qb-label-case);
       letter-spacing: var(--qb-label-tracking);
       color: var(--qb-label);
@@ -141,7 +184,10 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     .qb-doc__heading {
       font-family: var(--qb-heading-family);
       font-weight: var(--qb-heading-weight);
-      letter-spacing: -0.01em;
+      font-style: var(--qb-heading-style);
+      text-transform: var(--qb-heading-case);
+      font-variant-caps: var(--qb-heading-caps);
+      letter-spacing: var(--qb-heading-tracking);
       margin: 0 0 4px;
       color: var(--qb-heading-color);
     }
@@ -161,7 +207,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     .qb-doc__items { width: 100%; border-collapse: collapse; margin-top: 8px; }
     .qb-doc__items th {
       text-align: left;
-      font-size: 9px;
+      font-size: var(--qb-label-size);
       text-transform: var(--qb-label-case);
       letter-spacing: var(--qb-label-tracking);
       color: var(--qb-label);
@@ -272,7 +318,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     .qb-doc-frame {
       position: relative;
       width: 100%;
-      padding-bottom: 141.4%;
+      padding-bottom: 141.4%; /* A4; the thumbnail sets its own paper's. */
       overflow: hidden;
     }
     .qb-doc-frame > .qb-doc-scale { position: absolute; top: 0; left: 0; }
@@ -341,21 +387,49 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
   defp space(value) when value in ~w(0mm 20mm 35mm 50mm), do: value
   defp space(_value), do: "0mm"
 
-  defp aspect(%{size: "Letter"}), do: "8.5 / 11"
-  defp aspect(_a4), do: "210 / 297"
+  defp aspect(page) do
+    {width, height} = paper_ratio(page)
+    "#{width} / #{height}"
+  end
 
-  # A letterhead prints edge to edge: the sheet takes the page margin as its own padding.
-  defp letterhead_print(:print, %{background: "/" <> _} = page) do
+  @doc """
+  The paper's width and height, in its own unit (inches for Letter and Legal,
+  millimetres otherwise), for aspect ratios. Unknown sizes are A4.
+  """
+  def paper_ratio(%{size: "Letter"}), do: {8.5, 11}
+  def paper_ratio(%{size: "Legal"}), do: {8.5, 14}
+  def paper_ratio(%{size: "A5"}), do: {148, 210}
+  def paper_ratio(_a4), do: {210, 297}
+
+  @doc "The paper's width as a CSS length."
+  def paper_width(%{size: size}) when size in ["Letter", "Legal"], do: "8.5in"
+  def paper_width(%{size: "A5"}), do: "148mm"
+  def paper_width(_a4), do: "210mm"
+
+  @doc "Height over width as a percentage, for a padding-bottom aspect frame."
+  def paper_frame_percent(page) do
+    {width, height} = paper_ratio(page)
+    Float.round(height / width * 100, 1)
+  end
+
+  # A letterhead prints edge to edge: the sheet takes the page margin as its own
+  # padding. Border-box, so that padding sits inside the one-page height instead
+  # of pushing the sheet (and the letterhead's foot) onto a second page.
+  defp letterhead_print(mode, %{background: "/" <> _} = page) when mode in [:print, :pdf] do
     margin = page.margin
 
     """
     @media print {
       body { padding: 0; }
       .qb-doc--sheet.qb-doc--letterhead {
+        box-sizing: border-box;
         max-width: none;
         min-height: 100vh;
         aspect-ratio: auto;
         padding: calc(#{margin} + #{space(page.space_top)}) #{margin} calc(#{margin} + #{space(page.space_bottom)});
+        /* A sheet that runs past one page keeps the margin on every page. */
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
       }
     }
     """
@@ -363,17 +437,58 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
 
   defp letterhead_print(_mode, _page), do: ""
 
-  defp font_stack("serif") do
-    ~s|ui-serif, Georgia, Cambria, "Times New Roman", Times, serif|
+  defp font_stack(face), do: Typefaces.stack(face)
+
+  # Clamped as well as cast: a hand-built page map never reaches the CSS unchecked.
+  defp base_font(%{base_font: size}) when is_integer(size), do: size |> max(8) |> min(20)
+  defp base_font(_page), do: 12
+
+  defp body_weight(%{body_weight: "light"}), do: "300"
+  defp body_weight(%{body_weight: "medium"}), do: "500"
+  defp body_weight(_page), do: "400"
+
+  defp heading_case(%{heading_case: "upper"}), do: "uppercase"
+  defp heading_case(_page), do: "none"
+
+  defp heading_caps(%{heading_case: "small-caps"}), do: "all-small-caps"
+  defp heading_caps(_page), do: "normal"
+
+  # Capitals read cramped at the default tight tracking, so they open up.
+  defp heading_tracking(%{heading_case: "upper"}), do: "0.04em"
+  defp heading_tracking(%{heading_case: "small-caps"}), do: "0.03em"
+  defp heading_tracking(_page), do: "-0.01em"
+
+  defp heading_style(%{heading_style: "italic"}), do: "italic"
+  defp heading_style(_page), do: "normal"
+
+  defp label_size(%{label_size: "small"}), do: "8px"
+  defp label_size(%{label_size: "large"}), do: "10.5px"
+  defp label_size(_page), do: "9px"
+
+  # The item table's header row. Filled styles pad the outer cells so text
+  # doesn't touch the fill's edge, and the body cells follow to stay aligned.
+  defp table_header_rules(%{table_header: style}) when style in ~w(shaded tinted solid) do
+    fill =
+      case style do
+        "shaded" ->
+          "background: #f4f4f5;"
+
+        "tinted" ->
+          "background: color-mix(in srgb, var(--qb-accent) 10%, #fff); " <>
+            "color: var(--qb-accent); border-bottom-color: var(--qb-accent);"
+
+        "solid" ->
+          "background: var(--qb-accent); color: #fff; border-bottom-color: var(--qb-accent);"
+      end
+
+    """
+    .qb-doc__items th { #{fill} }
+    .qb-doc__items th:first-child, .qb-doc__items td:first-child { padding-left: 8px; }
+    .qb-doc__items th:last-child, .qb-doc__items td:last-child { padding-right: 8px; }
+    """
   end
 
-  defp font_stack("mono") do
-    ~s|ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace|
-  end
-
-  defp font_stack(_sans) do
-    ~s|ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif|
-  end
+  defp table_header_rules(_page), do: ""
 
   # Every branch returns a literal; only the validated colour comes from the user.
   defp line_height(%{line_height: "tight"}), do: "1.3"
@@ -435,6 +550,14 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     end
   end
 
+  defp heading_size(%{heading_scale: "xlarge"}, step) do
+    case step do
+      :sm -> "17px"
+      :md -> "20px"
+      :lg -> "24px"
+    end
+  end
+
   defp heading_size(_page, step) do
     case step do
       :sm -> "13px"
@@ -443,9 +566,8 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     end
   end
 
-  defp heading_stack(%{heading_font: face}) when face in ~w(sans serif mono),
-    do: font_stack(face)
-
+  defp heading_stack(%{heading_font: "match"} = page), do: font_stack(page.font)
+  defp heading_stack(%{heading_font: face}) when is_binary(face), do: font_stack(face)
   defp heading_stack(page), do: font_stack(page.font)
 
   defp heading_color(%{heading_color: "accent"}), do: "var(--qb-accent)"

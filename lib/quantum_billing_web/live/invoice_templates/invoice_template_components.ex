@@ -14,6 +14,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
 
   alias QuantumBillingWeb.InvoiceDoc.Catalog
   alias QuantumBillingWeb.InvoiceDoc.Renderer
+  alias QuantumBillingWeb.InvoiceDoc.Typefaces
 
   @palette [
     {:logo, "Logo", "hero-photo"},
@@ -613,13 +614,10 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
   defp humanise(field), do: field |> String.replace("_", " ") |> String.capitalize()
 
   # Only values the layout parser accepts.
-  @typefaces [{"sans", "Sans"}, {"serif", "Serif"}, {"mono", "Mono"}]
-
-  @heading_faces [
-    {"match", "Same as body"},
-    {"sans", "Sans headings"},
-    {"serif", "Serif headings"},
-    {"mono", "Mono headings"}
+  @body_weights [
+    {"light", "font-light", "Light text"},
+    {"regular", "font-normal", "Regular text"},
+    {"medium", "font-medium", "Medium text"}
   ]
 
   @spacings [
@@ -634,6 +632,12 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
     {"bold", "font-bold", "Bold headings"}
   ]
 
+  @heading_cases [
+    {"normal", "Aa", "normal-case", "Headings as typed"},
+    {"upper", "AA", "tracking-wide", "Uppercase headings"},
+    {"small-caps", "Aa", "[font-variant-caps:all-small-caps] tracking-wide", "Small-cap headings"}
+  ]
+
   @cases [{"upper", "AA", "Uppercase labels"}, {"normal", "Aa", "Sentence-case labels"}]
 
   @trackings [
@@ -645,7 +649,14 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
   @heading_scales [
     {"small", "Small headings"},
     {"normal", "Normal headings"},
-    {"large", "Large headings"}
+    {"large", "Large headings"},
+    {"xlarge", "Extra-large headings"}
+  ]
+
+  @label_sizes [
+    {"small", "Small labels"},
+    {"normal", "Normal labels"},
+    {"large", "Large labels"}
   ]
 
   @block_spacings [
@@ -660,90 +671,93 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
     {"relaxed", "Tall rows"}
   ]
 
+  @table_headers [
+    {"plain", "Plain header"},
+    {"shaded", "Shaded header"},
+    {"tinted", "Tinted header"},
+    {"solid", "Solid header"}
+  ]
+
   @heading_colors [
     {"text", "hero-swatch", "Headings in the text colour"},
     {"accent", "hero-sparkles", "Headings in the accent colour"}
   ]
 
+  @paper_sizes ~w(A4 Letter A5 Legal)
+  @margins ~w(6mm 10mm 14mm 18mm 22mm 26mm)
+  @text_sizes 8..20
+
   @doc """
   The text tools: a toolbar over every typographic setting of one design.
 
   Fields are named after `InvoiceDoc.Layout.page_attrs/0`, so params go straight
-  to `Layout.cast_page/2`. `template_id` names the design being edited.
-  `collapsible` folds it behind a summary; the open state is a parent assign,
-  because a re-render would snap a `<details>` shut.
+  to `Layout.cast_page/2`.
   """
   attr :id, :string, default: "text-tools"
   attr :page, :map, required: true
-  attr :template_id, :any, default: nil
-  attr :collapsible, :boolean, default: false
-  attr :open, :boolean, default: true
   attr :class, :string, default: nil
 
   def text_tools(assigns) do
     assigns =
       assign(assigns,
-        typefaces: @typefaces,
-        heading_faces: @heading_faces,
+        typefaces: Typefaces.groups(),
+        body_weights: @body_weights,
         spacings: @spacings,
         weights: @weights,
+        heading_cases: @heading_cases,
         cases: @cases,
         trackings: @trackings,
         heading_scales: @heading_scales,
+        label_sizes: @label_sizes,
         block_spacings: @block_spacings,
         densities: @densities,
-        heading_colors: @heading_colors
+        table_headers: @table_headers,
+        heading_colors: @heading_colors,
+        paper_sizes: @paper_sizes,
+        margins: @margins,
+        text_sizes: @text_sizes
       )
 
     ~H"""
     <div class={["rounded-box border border-base-300 bg-base-200/60", @class]}>
-      <button
-        :if={@collapsible}
-        type="button"
-        phx-click="toggle_text_tools"
-        phx-value-id={@template_id}
-        aria-expanded={to_string(@open)}
-        aria-controls={@id}
-        class="flex w-full items-center gap-1.5 rounded-box px-2 py-1.5 text-left text-xs transition-colors hover:bg-base-300/50"
-      >
-        <.icon
-          name="hero-chevron-right"
-          class={["size-3.5 shrink-0 text-base-content/45 transition-transform", @open && "rotate-90"]}
-        />
-        <span class="font-medium">Text tools</span>
-        <span class="ml-auto truncate text-2xs text-base-content/50">{summary(@page)}</span>
-      </button>
-
-      <form
-        :if={@open}
-        id={@id}
-        phx-change="update_page"
-        class={[
-          "flex flex-col gap-1.5 p-1.5",
-          @collapsible && "border-t border-base-300"
-        ]}
-      >
-        <%!-- Which design this toolbar edits. --%>
-        <input :if={@template_id} type="hidden" name="template_id" value={@template_id} />
-
+      <form id={@id} phx-change="update_page" class="flex flex-col gap-1.5 p-1.5">
         <.tool_row label="Body">
-          <label class="flex items-center">
-            <span class="sr-only">Typeface</span>
-            <select name="page[font]" class={tool_select_class()} title="Typeface">
-              <option :for={{value, label} <- @typefaces} value={value} selected={value == @page.font}>
-                {label}
-              </option>
-            </select>
-          </label>
+          <.typeface_select
+            id={"#{@id}-font"}
+            name="page[font]"
+            value={@page.font}
+            groups={@typefaces}
+            label="Typeface"
+          />
 
           <label class="flex items-center">
             <span class="sr-only">Text size</span>
-            <select name="page[base-font]" class={tool_select_class()} title="Text size">
-              <option :for={size <- 9..16} value={size} selected={size == @page.base_font}>
+            <select
+              id={"#{@id}-size"}
+              name="page[base-font]"
+              class={tool_select_class()}
+              title="Text size"
+            >
+              <option :for={size <- @text_sizes} value={size} selected={size == @page.base_font}>
                 {size} pt
               </option>
             </select>
           </label>
+
+          <span class={tool_divider_class()} aria-hidden="true" />
+
+          <fieldset class="flex items-center gap-0.5">
+            <legend class="sr-only">Text weight</legend>
+            <.tool_radio
+              :for={{value, weight, label} <- @body_weights}
+              name="page[body-weight]"
+              value={value}
+              checked={value == Map.get(@page, :body_weight, "regular")}
+              glyph="A"
+              glyph_class={weight}
+              label={label}
+            />
+          </fieldset>
 
           <span class={tool_divider_class()} aria-hidden="true" />
 
@@ -804,18 +818,14 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
         </.tool_row>
 
         <.tool_row label="Headings">
-          <label class="flex items-center">
-            <span class="sr-only">Heading typeface</span>
-            <select name="page[heading-font]" class={tool_select_class()} title="Heading typeface">
-              <option
-                :for={{value, label} <- @heading_faces}
-                value={value}
-                selected={value == @page.heading_font}
-              >
-                {label}
-              </option>
-            </select>
-          </label>
+          <.typeface_select
+            id={"#{@id}-heading-font"}
+            name="page[heading-font]"
+            value={@page.heading_font}
+            groups={@typefaces}
+            label="Heading typeface"
+            match_label="Same as body"
+          />
 
           <label class="flex items-center">
             <span class="sr-only">Heading size</span>
@@ -848,6 +858,33 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
           <span class={tool_divider_class()} aria-hidden="true" />
 
           <fieldset class="flex items-center gap-0.5">
+            <legend class="sr-only">Heading case</legend>
+            <.tool_radio
+              :for={{value, glyph, glyph_class, label} <- @heading_cases}
+              name="page[heading-case]"
+              value={value}
+              checked={value == Map.get(@page, :heading_case, "normal")}
+              glyph={glyph}
+              glyph_class={glyph_class}
+              label={label}
+            />
+          </fieldset>
+
+          <%!-- The hidden input sends "normal" when the box is unticked; a ticked box overrides it. --%>
+          <input type="hidden" name="page[heading-style]" value="normal" />
+          <.tool_toggle
+            id={"#{@id}-heading-italic"}
+            name="page[heading-style]"
+            value="italic"
+            checked={Map.get(@page, :heading_style) == "italic"}
+            glyph="I"
+            glyph_class="italic font-serif"
+            label="Italic headings"
+          />
+
+          <span class={tool_divider_class()} aria-hidden="true" />
+
+          <fieldset class="flex items-center gap-0.5">
             <legend class="sr-only">Heading colour</legend>
             <.tool_radio
               :for={{value, icon, label} <- @heading_colors}
@@ -858,6 +895,21 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
               label={label}
             />
           </fieldset>
+        </.tool_row>
+
+        <.tool_row label="Labels">
+          <label class="flex items-center">
+            <span class="sr-only">Label size</span>
+            <select name="page[label-size]" class={tool_select_class()} title="Label size">
+              <option
+                :for={{value, label} <- @label_sizes}
+                value={value}
+                selected={value == Map.get(@page, :label_size, "normal")}
+              >
+                {label}
+              </option>
+            </select>
+          </label>
 
           <span class={tool_divider_class()} aria-hidden="true" />
 
@@ -880,13 +932,45 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
             glyph="Aa"
             label="Label colour"
           />
+
+          <span class={tool_divider_class()} aria-hidden="true" />
+
+          <span class="pl-1 text-2xs font-medium uppercase tracking-wide text-base-content/45">
+            Table
+          </span>
+
+          <label class="flex items-center">
+            <span class="sr-only">Item table header</span>
+            <select name="page[table-header]" class={tool_select_class()} title="Item table header">
+              <option
+                :for={{value, label} <- @table_headers}
+                value={value}
+                selected={value == Map.get(@page, :table_header, "plain")}
+              >
+                {label}
+              </option>
+            </select>
+          </label>
+
+          <label class="flex items-center">
+            <span class="sr-only">Item table rows</span>
+            <select name="page[table-density]" class={tool_select_class()} title="Item table rows">
+              <option
+                :for={{value, label} <- @densities}
+                value={value}
+                selected={value == @page.table_density}
+              >
+                {label}
+              </option>
+            </select>
+          </label>
         </.tool_row>
 
         <.tool_row label="Page">
           <label class="flex items-center">
             <span class="sr-only">Paper size</span>
             <select name="page[size]" class={tool_select_class()} title="Paper size">
-              <option :for={value <- ~w(A4 Letter)} value={value} selected={value == @page.size}>
+              <option :for={value <- @paper_sizes} value={value} selected={value == @page.size}>
                 {value}
               </option>
             </select>
@@ -895,11 +979,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
           <label class="flex items-center">
             <span class="sr-only">Page margin</span>
             <select name="page[margin]" class={tool_select_class()} title="Page margin">
-              <option
-                :for={value <- ~w(10mm 14mm 18mm 22mm)}
-                value={value}
-                selected={value == @page.margin}
-              >
+              <option :for={value <- @margins} value={value} selected={value == @page.margin}>
                 {value} margin
               </option>
             </select>
@@ -922,23 +1002,9 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
             </select>
           </label>
 
-          <label class="flex items-center">
-            <span class="sr-only">Item table rows</span>
-            <select name="page[table-density]" class={tool_select_class()} title="Item table rows">
-              <option
-                :for={{value, label} <- @densities}
-                value={value}
-                selected={value == @page.table_density}
-              >
-                {label}
-              </option>
-            </select>
-          </label>
-
           <button
             type="button"
             phx-click="reset_text"
-            phx-value-id={@template_id}
             title="Clear formatting"
             class="ml-auto flex h-7 items-center gap-1.5 rounded-field px-2 text-xs text-base-content/60 transition-colors hover:bg-base-300/60 hover:text-base-content"
           >
@@ -950,14 +1016,81 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
     """
   end
 
-  defp summary(page) do
-    [
-      page.font |> String.capitalize(),
-      "#{page.base_font}pt",
-      String.capitalize(page.heading_weight),
-      if(page.label_case == "upper", do: "Caps labels", else: "Plain labels")
-    ]
-    |> Enum.join(" · ")
+  # Each option is set in its own face, so the menu doubles as a specimen. The
+  # closed select shows the chosen face too.
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :groups, :list, required: true
+  attr :label, :string, required: true
+  attr :match_label, :string, default: nil
+
+  defp typeface_select(assigns) do
+    ~H"""
+    <label class="flex items-center">
+      <span class="sr-only">{@label}</span>
+      <select
+        id={@id}
+        name={@name}
+        class={[tool_select_class(), "max-w-36"]}
+        title={@label}
+        style={"font-family: #{face_stack(@groups, @value)}"}
+      >
+        <option :if={@match_label} value="match" selected={@value == "match"}>
+          {@match_label}
+        </option>
+        <optgroup :for={{group, faces} <- @groups} label={group}>
+          <option
+            :for={{key, label, stack} <- faces}
+            value={key}
+            selected={key == @value}
+            style={"font-family: #{stack}"}
+          >
+            {label}
+          </option>
+        </optgroup>
+      </select>
+    </label>
+    """
+  end
+
+  # "match" and unknown keys show in the UI's own face.
+  defp face_stack(groups, value) do
+    Enum.find_value(groups, "inherit", fn {_group, faces} ->
+      Enum.find_value(faces, fn {key, _label, stack} -> if key == value, do: stack end)
+    end)
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, required: true
+  attr :checked, :boolean, required: true
+  attr :label, :string, required: true
+  attr :glyph, :string, required: true
+  attr :glyph_class, :string, default: nil
+
+  defp tool_toggle(assigns) do
+    ~H"""
+    <label class="cursor-pointer" title={@label}>
+      <input
+        type="checkbox"
+        id={@id}
+        name={@name}
+        value={@value}
+        checked={@checked}
+        class="peer sr-only"
+      />
+      <span class={[
+        "flex size-7 items-center justify-center rounded-field text-xs text-base-content/55",
+        "transition-colors hover:bg-base-300/60",
+        "peer-checked:bg-base-100 peer-checked:text-base-content peer-checked:shadow-sm",
+        "peer-focus-visible:ring-2 peer-focus-visible:ring-base-content/40"
+      ]}>
+        <span class={@glyph_class}>{@glyph}</span>
+      </span>
+      <span class="sr-only">{@label}</span>
+    </label>
+    """
   end
 
   attr :label, :string, required: true
@@ -1038,12 +1171,12 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
   end
 
   @doc """
-  The template list on Settings › Customization: a live thumbnail per design, with its text tools. `open_tools` is the unfolded card's id.
+  The template list on Settings › Customization: a live thumbnail per design and
+  its actions. Typography is edited in the design editor, not here.
   """
   attr :templates, :list, required: true
   attr :invoice, :map, required: true
   attr :logo, :string, default: nil
-  attr :open_tools, :any, default: nil
 
   def template_list(assigns) do
     ~H"""
@@ -1070,15 +1203,6 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
             Default
           </span>
         </div>
-
-        <.text_tools
-          id={"text-tools-#{template.id}"}
-          page={template.document.page}
-          template_id={template.id}
-          collapsible
-          open={@open_tools == template.id}
-          class="mb-2"
-        />
 
         <div class="mt-auto flex flex-wrap items-center gap-1.5">
           <.link
