@@ -5,16 +5,17 @@ defmodule QuantumBilling.Accounts.Scope do
 
   alias QuantumBilling.Accounts.User
   alias QuantumBilling.Businesses.Membership
+  alias QuantumBilling.Uploads
 
   # `business` and `membership` are the business being worked in and the
   # caller's place in it; `businesses` is every one they may switch to.
-  # `tax_regime` and `logo_path` are that business's, read once when it is chosen.
+  # `tax_regime` and `logo_url` are that business's, read once when it is chosen.
   defstruct user: nil,
             business: nil,
             membership: nil,
             businesses: [],
             tax_regime: nil,
-            logo_path: nil
+            logo_url: nil
 
   @doc "A scope for `user`, or `nil` without one."
   def for_user(%User{} = user) do
@@ -44,9 +45,20 @@ defmodule QuantumBilling.Accounts.Scope do
   def put_tax_regime(%__MODULE__{} = scope, regime) when regime in ["gst", "vat"],
     do: %{scope | tax_regime: regime}
 
-  @doc "The scope with the business's logo (an `/uploads/...` path, or `nil`) recorded."
-  def put_logo(%__MODULE__{} = scope, path) when is_binary(path) or is_nil(path),
-    do: %{scope | logo_path: path}
+  # Logos up to this size travel inside the page, as the Company Profile and the
+  # business picker already show them; a bigger one is fetched from /uploads.
+  @inline_logo_bytes 100_000
+
+  @doc """
+  The scope with the business's logo recorded, from its stored `/uploads/...`
+  path (or `nil`): a `data:` URI for a small logo, else its `/uploads` URL,
+  else `nil` when the file is missing, so the sidebar shows the initial
+  instead of a broken image.
+  """
+  def put_logo(%__MODULE__{} = scope, path) when is_binary(path) or is_nil(path) do
+    url = Uploads.data_url(path, @inline_logo_bytes) || Uploads.versioned_url(path)
+    %{scope | logo_url: url}
+  end
 
   @doc "Whether the current business charges VAT, so the India GST features are off."
   def vat?(%__MODULE__{tax_regime: "vat"}), do: true

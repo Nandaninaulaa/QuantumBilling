@@ -48,6 +48,23 @@ defmodule QuantumBillingWeb.CommunityLiveTest do
     refute has_element?(view, "#contributor-grace img")
     # Bots are left out.
     refute has_element?(view, "#contributor-robot")
+    assert has_element?(view, "#community-wall #contributors")
+    assert has_element?(view, "#contributors-count", "2 people")
+  end
+
+  test "links to the community, OSWORKS and the ways to take part", %{conn: conn} do
+    Req.Test.stub(QuantumBilling.GitHub, &github/1)
+
+    {:ok, view, _html} = live(conn, ~p"/community")
+    repo = QuantumBilling.GitHub.repo_url()
+
+    refute has_element?(view, "#community-discord")
+    refute has_element?(view, ~s|a[href*="discord"]|)
+    assert has_element?(view, ~s|#community-github[href="#{repo}"]|)
+    assert has_element?(view, ~s|#community-osworks[href="https://osworks.in"]|)
+    assert has_element?(view, ~s|#community-issues[href="#{repo}/issues"]|)
+    assert has_element?(view, ~s|#community-conduct[href$="CODE_OF_CONDUCT.md"]|)
+    assert has_element?(view, ~s|#community-releases[href="#{repo}/releases"]|)
   end
 
   test "falls back to a link when GitHub cannot be reached", %{conn: conn} do
