@@ -48,7 +48,7 @@ Meet QuantumBilling, a free, open-source way to send GST-correct invoices, regis
 
 Small and medium businesses in India use it to stay on top of their invoices and tax paperwork, and accountants who look after several businesses can run them all from one installation. It is built with Elixir and Phoenix LiveView.
 
-> QuantumBilling is part of **Winter of Code Social 2026** and is a community driven project under [OSWORKS](https://osworks.in). Your suggestions, ideas and bug reports help us a lot. Join the conversation on [Discord](https://discord.gg/MSTNyRSPYW) or open a [GitHub issue](https://github.com/phravins/QuantumBilling/issues).
+> QuantumBilling is a community-driven project under [OSWORKS](https://osworks.in). Your suggestions, ideas and bug reports help us a lot: open a [GitHub issue](https://github.com/phravins/QuantumBilling/issues) to share them.
 
 ## Installation
 
@@ -292,7 +292,7 @@ The [Business guide](docs/Business.md#18-current-implementation-limits) lists ev
 
 ## Community
 
-Join the QuantumBilling community in the QuantumBilling post in **#find-a-project** on the [Code Social Discord](https://discord.gg/MSTNyRSPYW), and use [GitHub issues](https://github.com/phravins/QuantumBilling/issues) for bug reports and feature requests. We follow a [Code of Conduct](CODE_OF_CONDUCT.md) in all our community channels.
+Use [GitHub issues](https://github.com/phravins/QuantumBilling/issues) for bug reports and feature requests. We follow a [Code of Conduct](CODE_OF_CONDUCT.md) in all our community spaces.
 
 Feel free to ask questions, report bugs, share ideas or request features. We'd love to hear from you!
 
@@ -314,14 +314,14 @@ If you discover a security vulnerability in QuantumBilling, please report it res
 
 ## Contributing
 
-QuantumBilling is part of **Winter of Code Social 2026**, and first-time contributors are welcome. There are many ways you can contribute:
+First-time contributors are welcome. There are many ways you can contribute:
 
 - Pick a [beginner issue (`level 1`)](https://github.com/phravins/QuantumBilling/issues?q=is%3Aissue+is%3Aopen+label%3A%22level+1%22) or any [open issue](https://github.com/phravins/QuantumBilling/issues). Comment on it to ask for it, and start once it's assigned to you.
 - Report [bugs](https://github.com/phravins/QuantumBilling/issues) or suggest features.
 - Review the [documentation](docs/README.md) and tell us where it is wrong or incomplete.
 - If you change the UI, check it against the [accessibility checklist](ACCESSIBILITY.md#contributor-checklist).
 
-Please read [CONTRIBUTING.md](CONTRIBUTING.md), especially the [Winter of Code Social section](CONTRIBUTING.md#winter-of-code-social-2026) and the [AI policy](CONTRIBUTING.md#ai-policy), before you open a pull request. Run these first:
+Please read [CONTRIBUTING.md](CONTRIBUTING.md), especially the [AI policy](CONTRIBUTING.md#ai-policy), before you open a pull request. Run these first:
 
 ```bash
 mix test
