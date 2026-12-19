@@ -56,14 +56,6 @@ defmodule QuantumBilling.ApiKeys do
     # or revoking keys, so a new key cannot slip in after the revocation query.
     result =
       Repo.transaction(fn ->
-        # Serialize key issuance with membership changes for this business.
-        # Membership changes take this business lock before locking owner rows.
-        Repo.one!(
-          from b in Business,
-            where: b.id == ^business.id,
-            lock: "FOR NO KEY UPDATE"
-        )
-
         Repo.all(
           from m in Membership,
             where: m.business_id == ^business.id and m.role == "owner",
@@ -137,7 +129,7 @@ defmodule QuantumBilling.ApiKeys do
   def revoke_creator_keys(business, user, actor, expected_keys) do
     keys = Repo.all(from k in creator_query(business, user), lock: "FOR UPDATE")
 
-    # Issuance also locks the business. Compare after taking the locks so a
+    # Issuance also locks the creator membership. Compare under the locks so a
     # stale confirmation rolls back the membership change and all revocations.
     if expected_keys != nil and expected_keys != Enum.map(keys, &{&1.id, &1.name}) do
       Repo.rollback(:keys_changed)
