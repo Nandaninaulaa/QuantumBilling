@@ -50,7 +50,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
   defp api_key_confirmation(keys) do
     case keys do
       [] ->
-        "No unrevoked API keys created by this member need revocation."
+        "This member has no unrevoked API keys."
 
       keys ->
         names = Enum.map_join(keys, ", ", &elem(&1, 1))
@@ -195,6 +195,9 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
   def handle_event("set_role", %{"id" => id, "role" => "staff"}, socket),
     do: review_offboarding(socket, id, :demote)
+
+  def handle_event("set_role", _params, socket),
+    do: {:noreply, put_flash(socket, :error, "Choose Owner or Staff.")}
 
   def handle_event("remove", %{"id" => id}, socket),
     do: review_offboarding(socket, id, :remove)
