@@ -647,14 +647,13 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
       </.card>
       <div
         :if={@offboarding}
-        class="modal modal-open"
-        role="dialog"
-        aria-modal="true"
+        class="mt-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm"
+        role="region"
         aria-labelledby="offboard-title"
         phx-window-keydown="cancel_offboarding"
         phx-key="Escape"
       >
-        <.focus_wrap id="offboard-dialog" class="modal-box">
+        <div id="offboard-dialog">
           <h3 id="offboard-title" class="font-bold">
             {if @offboarding.action == :remove,
               do: "Remove #{@offboarding.email} from #{@current_scope.business.name}?",
@@ -666,7 +665,7 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
               else: "They will lose access to accounts, credentials and the data export."}
           </p>
           <p id="offboard-keys" class="mt-2 break-words">{api_key_confirmation(@offboarding.keys)}</p>
-          <div class="modal-action">
+          <div class="mt-4 flex justify-end gap-2">
             <button type="button" class="btn" id="cancel-offboarding" phx-click="cancel_offboarding">Cancel</button>
             <button
               type="button"
@@ -674,11 +673,15 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
               id="confirm-offboarding"
               phx-click="confirm_offboarding"
               phx-value-review={@offboarding.token}
+              data-confirm={api_key_confirmation(@offboarding.keys)}
+              data-confirm-title={if @offboarding.action == :remove, do: "Remove member?", else: "Make staff?"}
+              data-confirm-label={if @offboarding.action == :remove, do: "Remove", else: "Make staff"}
+              data-confirm-tone="danger"
             >
               {if @offboarding.action == :remove, do: "Remove", else: "Make staff"}
             </button>
           </div>
-        </.focus_wrap>
+        </div>
       </div>
     </Layouts.app>
     """
