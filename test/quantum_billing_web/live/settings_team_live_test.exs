@@ -256,6 +256,15 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert ApiKeys.creator_keys(business, target) == []
     end
 
+    test "invalid role events do not crash the team page", %{conn: conn, user: owner} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      assert render_click(view, "set_role", %{"id" => to_string(owner.id), "role" => "admin"}) =~
+               "Choose Owner or Staff."
+
+      assert role(owner) == "owner"
+    end
+
     test "the last owner cannot be demoted", %{conn: conn, user: owner} do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
