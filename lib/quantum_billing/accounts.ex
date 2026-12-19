@@ -225,13 +225,6 @@ defmodule QuantumBilling.Accounts do
   def set_role(%Business{} = business, %User{} = user, role, actor \\ nil, expected_keys \\ nil)
       when is_binary(role) do
     Repo.transaction(fn ->
-      # Take the business lock first, matching API-key creation's lock order.
-      Repo.one!(
-        from b in Business,
-          where: b.id == ^business.id,
-          lock: "FOR NO KEY UPDATE"
-      )
-
       # Lock owner memberships in a stable order to serialize concurrent owner changes
       _owners =
         Repo.all(
@@ -283,13 +276,6 @@ defmodule QuantumBilling.Accounts do
   @doc "Removes `user` from `business`. Refuses to remove the last owner."
   def remove_member(%Business{} = business, %User{} = user, actor \\ nil, expected_keys \\ nil) do
     Repo.transaction(fn ->
-      # Take the business lock first, matching API-key creation's lock order.
-      Repo.one!(
-        from b in Business,
-          where: b.id == ^business.id,
-          lock: "FOR NO KEY UPDATE"
-      )
-
       # Lock owner memberships in a stable order to serialize concurrent owner removals
       _owners =
         Repo.all(
