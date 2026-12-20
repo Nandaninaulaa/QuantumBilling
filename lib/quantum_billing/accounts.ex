@@ -225,14 +225,7 @@ defmodule QuantumBilling.Accounts do
   def set_role(%Business{} = business, %User{} = user, role, actor \\ nil, expected_keys \\ nil)
       when is_binary(role) do
     Repo.transaction(fn ->
-      # Lock owner memberships in a stable order to serialize concurrent owner changes
-      _owners =
-        Repo.all(
-          from m in Membership,
-            where: m.business_id == ^business.id and m.role == "owner",
-            order_by: [asc: m.id],
-            lock: "FOR UPDATE"
-        )
+      lock_membership_change(business, user, actor)
 
       case Repo.get_by(Membership, user_id: user.id, business_id: business.id) do
         nil ->
@@ -276,14 +269,7 @@ defmodule QuantumBilling.Accounts do
   @doc "Removes `user` from `business`. Refuses to remove the last owner."
   def remove_member(%Business{} = business, %User{} = user, actor \\ nil, expected_keys \\ nil) do
     Repo.transaction(fn ->
-      # Lock owner memberships in a stable order to serialize concurrent owner removals
-      _owners =
-        Repo.all(
-          from m in Membership,
-            where: m.business_id == ^business.id and m.role == "owner",
-            order_by: [asc: m.id],
-            lock: "FOR UPDATE"
-        )
+      lock_membership_change(business, user, actor)
 
       case Repo.get_by(Membership, user_id: user.id, business_id: business.id) do
         nil ->
@@ -1103,5 +1089,24 @@ defmodule QuantumBilling.Accounts do
         {:ok, {user, tokens_to_expire}}
       end
     end)
+  end
+  # Nil actors are reserved for trusted internal callers.
+  defp lock_membership_change(business, user, actor) do
+    user_ids = if actor, do: [user.id, actor.id], else: [user.id]
+
+    memberships =
+      Repo.all(
+        from m in Membership,
+          where:
+            m.business_id == ^business.id and
+              (m.role == "owner" or m.user_id in ^user_ids),
+          order_by: [asc: m.id],
+          lock: "FOR UPDATE"
+      )
+
+    if actor &&
+         not Enum.any?(memberships, &(&1.user_id == actor.id and &1.role == "owner")) do
+      Repo.rollback(:not_owner)
+    end
   end
 end

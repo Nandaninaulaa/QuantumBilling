@@ -12,6 +12,19 @@ const liveSocket = new LiveSocket("/live", Socket, {
   params: {_csrf_token: csrfToken},
   hooks: {
     ...colocatedHooks,
+    OffboardingReview: {
+      mounted() {
+        this.revealReview()
+      },
+      updated() {
+        if (this.reviewToken !== this.el.dataset.review) this.revealReview()
+      },
+      revealReview() {
+        this.reviewToken = this.el.dataset.review
+        this.el.focus({preventScroll: true})
+        this.el.scrollIntoView({block: "nearest"})
+      },
+    },
     RefreshButton: {
       mounted() {
         const updateBusy = () => {

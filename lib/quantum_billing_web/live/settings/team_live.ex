@@ -647,6 +647,10 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
       </.card>
       <div
         :if={@offboarding}
+        id="offboarding-review"
+        phx-hook="OffboardingReview"
+        tabindex="-1"
+        data-review={@offboarding.token}
         class="mt-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm"
         role="region"
         aria-labelledby="offboard-title"

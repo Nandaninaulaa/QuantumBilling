@@ -56,22 +56,17 @@ defmodule QuantumBilling.ApiKeys do
     # or revoking keys, so a new key cannot slip in after the revocation query.
     result =
       Repo.transaction(fn ->
-        Repo.all(
-          from m in Membership,
-            where: m.business_id == ^business.id and m.role == "owner",
-            order_by: [asc: m.id],
-            lock: "FOR UPDATE"
-        )
+        memberships =
+          Repo.all(
+            from m in Membership,
+              where:
+                m.business_id == ^business.id and
+                  (m.role == "owner" or m.user_id == ^owner.id),
+              order_by: [asc: m.id],
+              lock: "FOR UPDATE"
+          )
 
-        # Lock the creator's current membership as well. The ordered owner-row
-        # lock above uses the same order as membership changes; this second
-        # lock ensures a concurrent removal cannot delete the creator between
-        # the owner check and key insert.
-        case Repo.one(
-               from m in Membership,
-                 where: m.user_id == ^owner.id and m.business_id == ^business.id,
-                 lock: "FOR UPDATE"
-             ) do
+        case Enum.find(memberships, &(&1.user_id == owner.id)) do
           %Membership{role: "owner"} ->
             case Repo.insert(changeset) do
               {:ok, key} -> key
