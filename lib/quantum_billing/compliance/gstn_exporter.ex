@@ -437,9 +437,7 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
     end
   end
 
-  # The invoice's lines scaled to the note's taxable value and tax, with any
-  # rounding put on the first line so they add up to the note exactly. A note
-  # changes value, not quantity, so its lines carry none.
+  # A note changes value only, so its lines carry no quantity.
   defp note_lines(%CreditNote{invoice: invoice} = note) do
     base = lines(invoice)
     whole = sum_amounts(base)
@@ -457,20 +455,37 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
     igst = if whole.igst == 0, do: 0, else: tax - cgst
 
     base
-    |> Enum.map(fn line ->
-      %{
-        line
-        | qty: Decimal.new(0),
-          taxable: scale(line.taxable, taxable, whole.taxable),
-          cgst: scale(line.cgst, tax, whole_tax),
-          sgst: scale(line.sgst, tax, whole_tax),
-          igst: scale(line.igst, tax, whole_tax)
-      }
-    end)
-    |> settle_first(:taxable, taxable)
-    |> settle_first(:cgst, cgst)
-    |> settle_first(:sgst, sgst)
-    |> settle_first(:igst, igst)
+    |> Enum.map(&%{&1 | qty: Decimal.new(0)})
+    |> allocate_note_amount(:taxable, taxable, whole.taxable)
+    |> allocate_note_amount(:cgst, cgst, whole.cgst)
+    |> allocate_note_amount(:sgst, sgst, whole.sgst)
+    |> allocate_note_amount(:igst, igst, whole.igst)
+  end
+
+  # Keep the existing fallback for a stored amount with no invoice basis.
+  defp allocate_note_amount([first | rest], key, total, 0),
+    do: [Map.put(first, key, total) | Enum.map(rest, &Map.put(&1, key, 0))]
+
+  # Carry fractional paise to the next line, starting with half a unit for
+  # nearest rounding. A zero weight leaves the carry untouched. The weights
+  # sum to the denominator, so the shares add up to the exact note amount.
+  defp allocate_note_amount(lines, key, total, _basis) do
+    # Old invoices may settle a rounding difference with a negative last
+    # line. Only positive contributions can carry part of the note.
+    basis = Enum.sum_by(lines, &max(Map.fetch!(&1, key), 0))
+
+    # div/2 truncates toward zero. Round the magnitude and restore the
+    # sign on each share so a negative paisa cannot disappear.
+    sign = if total < 0, do: -1, else: 1
+    magnitude = abs(total)
+
+    {allocated, _carry} =
+      Enum.map_reduce(lines, div(basis, 2), fn line, carry ->
+        numerator = max(Map.fetch!(line, key), 0) * magnitude + carry
+        {Map.put(line, key, sign * div(numerator, basis)), rem(numerator, basis)}
+      end)
+
+    allocated
   end
 
   defp note_amounts(%CreditNote{} = note, whole_taxable, whole_tax) do
@@ -724,12 +739,6 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
   defp scale(_value, _part, whole) when whole in [nil, 0], do: 0
   defp scale(value, part, whole), do: round((value || 0) * part / whole)
-
-  # Puts any rounding difference on the first line, so lines sum to the total.
-  defp settle_first([first | rest] = lines, key, total) do
-    diff = total - Enum.sum(Enum.map(lines, &Map.fetch!(&1, key)))
-    [Map.update!(first, key, &(&1 + diff)) | rest]
-  end
 
   # A head's tax as GSTR-1 reports it: what the invoice charged, or on a
   # reverse-charge invoice the tax the recipient pays (rchrg "Y").
