@@ -256,6 +256,39 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
       assert ApiKeys.creator_keys(business, target) == []
     end
 
+    for action <- ["demote", "remove"] do
+      test "stale owner cannot #{action} a member or revoke their keys", %{
+        conn: conn,
+        user: actor
+      } do
+        action = unquote(action)
+        business = Businesses.default!()
+        target = owner_fixture()
+
+        {:ok, %{key: key, raw: raw}} =
+          ApiKeys.create_key(%{"name" => "Target", "scopes" => ["invoices:read"]}, target, business)
+
+        {:ok, view, _html} = live(conn, ~p"/settings/team")
+        view |> element("##{action}-member-#{target.id}") |> render_click()
+        assert has_element?(view, "#offboard-keys", "Target")
+
+        # Change access without broadcasting a disconnect, reproducing the stale socket window.
+        assert {:ok, _} = Accounts.set_role(business, actor, "staff", target)
+
+        if action == "demote" do
+          assert {:error, :not_owner} = Accounts.set_role(business, target, "staff", actor)
+        else
+          assert {:error, :not_owner} = Accounts.remove_member(business, target, actor)
+        end
+
+        html = view |> element("#confirm-offboarding") |> render_click()
+        assert html =~ "Only an owner of this business can"
+        assert role(target) == "owner"
+        assert is_nil(ApiKeys.get_key(business, key.id).revoked_at)
+        assert {:ok, _} = ApiKeys.authenticate(raw)
+      end
+    end
+
     test "invalid role events do not crash the team page", %{conn: conn, user: owner} do
       {:ok, view, _html} = live(conn, ~p"/settings/team")
 
