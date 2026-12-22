@@ -590,7 +590,7 @@ defmodule QuantumBilling.Compliance do
   defp after_filing(error, _scope, _action, _obligation), do: error
 
   @doc "A task as a row of the same shape as an obligation."
-  def task_row(%Task{} = task, %Date{} = today) do
+  def task_row(%Task{} = task, %Date{} = today, timezone \\ nil) do
     %{
       type: task.title,
       subtitle: if(task.kind == "reminder", do: "Reminder", else: "Task"),
@@ -599,7 +599,7 @@ defmodule QuantumBilling.Compliance do
       period_key: nil,
       due_date: task.due_date,
       status: task_status(task, today),
-      filed_on: task.completed_at && DateTime.to_date(task.completed_at),
+      filed_on: task.completed_at && local_date(task.completed_at, timezone),
       task: task
     }
   end

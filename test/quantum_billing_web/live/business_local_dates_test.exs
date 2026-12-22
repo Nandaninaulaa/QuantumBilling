@@ -210,6 +210,13 @@ defmodule QuantumBillingWeb.BusinessLocalDatesTest do
     assert has_element?(view, "#obligation-detail-status", "Filed")
   end
 
+  test "completion dates use the business day across the UTC midnight boundary" do
+    task = %Task{title: "File return", due_date: @today, status: "done", completed_at: @now}
+    assert Compliance.task_row(task, @today).filed_on == @today
+    assert Compliance.task_row(%{task | completed_at: nil}, @today).filed_on == nil
+    assert Compliance.task_row(task, @today, "America/New_York").filed_on == ~D[2026-11-30]
+  end
+
   test "compliance marks a task due on the previous local day as overdue", %{conn: conn} do
     task = Repo.insert!(%Task{title: "Renew trade licence", due_date: ~D[2026-11-30]})
     {:ok, view, _html} = live(conn, ~p"/compliance")

@@ -227,8 +227,13 @@ defmodule QuantumBillingWeb.ComplianceLive do
     today = socket.assigns.today
     scope = socket.assigns.current_scope
 
-    obligations = Compliance.tracked_obligations(today, Settings.get_organization())
-    tasks = scope |> Compliance.list_tasks() |> Enum.map(&Compliance.task_row(&1, today))
+    organization = Settings.get_organization()
+    obligations = Compliance.tracked_obligations(today, organization)
+
+    tasks =
+      scope
+      |> Compliance.list_tasks()
+      |> Enum.map(&Compliance.task_row(&1, today, organization.timezone))
 
     assign(socket, :obligations, Enum.sort_by(obligations ++ tasks, & &1.due_date, Date))
   end

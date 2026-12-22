@@ -156,7 +156,11 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
                %{status: "done"},
                %{due_date: ^next_due, status: "open", repeat: "monthly", notes: "Office rent"},
                %{due_date: ^next_due, status: "open", repeat: "none", notes: "Storage rent"}
-             ] = Enum.sort_by(Compliance.list_tasks(scope), &{&1.due_date, &1.notes})
+             ] =
+               Enum.sort_by(
+                 Compliance.list_tasks(scope),
+                 &{Date.to_gregorian_days(&1.due_date), &1.notes}
+               )
     end
 
     test "next due dates" do
