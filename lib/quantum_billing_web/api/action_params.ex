@@ -23,9 +23,16 @@ defmodule QuantumBillingWeb.API.ActionParams do
   defp payment_method(body) do
     method = Map.get(body, "method", "other")
 
-    if method in InvoicePayment.methods(),
-      do: {:ok, method},
-      else: {:error, %{"method" => ["must be a supported payment method"]}}
+    cond do
+      method in InvoicePayment.offline_methods() ->
+        {:ok, method}
+
+      method == "razorpay" ->
+        {:error, %{"method" => ["razorpay payments are recorded from the gateway's webhook"]}}
+
+      true ->
+        {:error, %{"method" => ["must be a supported payment method"]}}
+    end
   end
 
   @doc "`%{\"reason\" => text}`."

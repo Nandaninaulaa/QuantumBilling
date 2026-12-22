@@ -379,6 +379,11 @@ defmodule QuantumBilling.Payments do
      "Not applied, as credit notes already cover the invoice. Refund payment #{payment_id} in Razorpay."}
   end
 
+  defp rejection_message(invoice, :duplicate_payment, payment_id) do
+    {"Payment for #{invoice.invoice_number} is already on another invoice",
+     "This payment ID is already recorded on another invoice. #{invoice.invoice_number} was not marked paid. Review payment #{payment_id} in Razorpay."}
+  end
+
   defp rejection_message(invoice, reason, payment_id) do
     {"Payment for #{invoice.invoice_number} did not match the invoice",
      "Not marked paid (#{reason}). Review payment #{payment_id} in Razorpay."}
@@ -457,7 +462,8 @@ defmodule QuantumBilling.Payments do
   Marks an invoice paid and sends the receipt, notification and webhook.
 
   Already-paid invoices return `{:ok, invoice}` untouched; cancelled ones are
-  refused with `:invoice_cancelled`.
+  refused with `:invoice_cancelled`. A Razorpay ID (`pay_…`) already settled on
+  another invoice is refused with `:duplicate_payment`.
   """
   def reconcile_payment(invoice, payment_id, audit_opts \\ [])
 
@@ -549,6 +555,11 @@ defmodule QuantumBilling.Payments do
       reference: reference,
       actor_id: audit_opts[:user_id]
     }
+  end
+
+  # A Razorpay payment ID settled by hand gets the same duplicate check as the webhook.
+  defp ledger_attributes(:manual, "pay_" <> _ = payment_id, audit_opts) do
+    %{method: "razorpay", provider_payment_id: payment_id, actor_id: audit_opts[:user_id]}
   end
 
   defp ledger_attributes(:manual, reference, audit_opts) do

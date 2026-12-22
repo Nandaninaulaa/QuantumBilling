@@ -164,10 +164,42 @@ defmodule QuantumBilling.Payments.NoteBalanceTest do
 
     assert audit.details["reason"] == "duplicate_payment"
 
+    notification =
+      Repo.get_by!(QuantumBilling.Notifications.Notification,
+        dedupe_key: "payment_rejected:pay_local"
+      )
+
+    assert notification.body =~ "already recorded on another invoice"
+
     assert [%InvoicePayment{invoice_id: id, amount: 118_000, currency: "INR"}] =
              Repo.all(InvoicePayment)
 
     assert id == sale.id
+  end
+
+  test "a Razorpay ID settled by hand is checked against the ledger like a webhook" do
+    sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+    other_sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+    actor_id = AccountsFixtures.user_fixture().id
+
+    assert {:ok, %{status: "Paid"}} =
+             Payments.reconcile_payment(sale, "pay_manual", user_id: actor_id)
+
+    assert %InvoicePayment{
+             method: "razorpay",
+             provider_payment_id: "pay_manual",
+             reference: nil,
+             actor_id: ^actor_id
+           } = Repo.get_by!(InvoicePayment, invoice_id: sale.id)
+
+    assert {:error, :duplicate_payment} = Payments.reconcile_payment(other_sale, "pay_manual")
+    assert Repo.reload!(other_sale).status == other_sale.status
+    assert Repo.aggregate(InvoicePayment, :count) == 1
+
+    assert {:ok, %{status: "Paid"}} = Payments.reconcile_payment(other_sale, "cash-desk-7")
+
+    assert %InvoicePayment{method: "other", reference: "cash-desk-7", provider_payment_id: nil} =
+             Repo.get_by!(InvoicePayment, invoice_id: other_sale.id)
   end
 
   test "restores the ledger and backfills backups from before it existed" do

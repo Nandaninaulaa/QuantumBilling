@@ -26,6 +26,9 @@ defmodule QuantumBilling.Payments.InvoicePayment do
 
   def methods, do: @methods
 
+  @doc "Methods a payment recorded by hand or through the API may carry. Razorpay payments arrive by webhook."
+  def offline_methods, do: @methods -- ["razorpay"]
+
   def insert_settlement(%Invoice{} = invoice, attrs) do
     %__MODULE__{
       invoice_id: invoice.id,

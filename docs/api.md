@@ -361,8 +361,9 @@ accounting system has matched, for example. Needs `invoices:payments`.
 {"reference": "NEFT-HDFC-0042", "amount": 1180000, "method": "bank_transfer"}
 ```
 
-`method` is optional and defaults to `other`. Accepted values are `razorpay`,
-`bank_transfer`, `upi`, `cash`, `cheque`, `tds`, and `other`.
+`method` is optional and defaults to `other`. Accepted values are
+`bank_transfer`, `upi`, `cash`, `cheque`, `tds`, and `other`. `razorpay` is
+refused (422): Razorpay payments are recorded from the gateway's webhook.
 
 `amount` is minor units of the invoice's currency and must cover the invoice balance after credit and debit notes; partial payments
 are refused (422) rather than recorded as paid in full. The invoice becomes

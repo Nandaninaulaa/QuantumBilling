@@ -28,7 +28,10 @@ defmodule QuantumBilling.Payments.InvoicePaymentMigrationTest do
     migration = QuantumBilling.Repo.TenantMigrations.CreateInvoicePayments
 
     unless Code.ensure_loaded?(migration) do
-      Code.require_file("20261210041026_create_invoice_payments.exs", Release.tenant_migrations_path())
+      Code.require_file(
+        "20261210041026_create_invoice_payments.exs",
+        Release.tenant_migrations_path()
+      )
     end
 
     assert :ok =
@@ -57,7 +60,8 @@ defmodule QuantumBilling.Payments.InvoicePaymentMigrationTest do
     Repo.all(
       from p in InvoicePayment,
         order_by: p.invoice_id,
-        select: {p.invoice_id, p.amount, p.currency, p.provider_payment_id, p.reference, p.inferred}
+        select:
+          {p.invoice_id, p.amount, p.currency, p.provider_payment_id, p.reference, p.inferred}
     )
   end
 end

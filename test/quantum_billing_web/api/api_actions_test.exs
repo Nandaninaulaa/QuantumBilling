@@ -72,6 +72,24 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       assert json_response(conn, 409)["error"]["code"] == "cancelled"
     end
 
+    test "refuses razorpay as the method of a payment recorded through the API" do
+      {raw, _key} = api_key_fixture(["invoices:payments"])
+      invoice = invoice()
+
+      conn =
+        raw
+        |> api_conn()
+        |> api_post(~p"/api/v1/invoices/#{invoice.id}/payments", %{
+          "reference" => "pay_typed_by_hand",
+          "amount" => 118_000,
+          "method" => "razorpay"
+        })
+
+      assert %{"method" => [_]} = json_response(conn, 422)["error"]["fields"]
+      assert Repo.get!(Invoice, invoice.id).status == "Draft"
+      refute Repo.exists?(InvoicePayment)
+    end
+
     test "refuses unknown fields and a missing reference" do
       {raw, _key} = api_key_fixture(["invoices:payments"])
       path = ~p"/api/v1/invoices/#{invoice().id}/payments"

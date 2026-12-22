@@ -916,7 +916,7 @@
           },
           "method": {
             "type": "string",
-            "enum": ["razorpay", "bank_transfer", "upi", "cash", "cheque", "tds", "other"],
+            "enum": ["bank_transfer", "upi", "cash", "cheque", "tds", "other"],
             "default": "other"
           }
         },
