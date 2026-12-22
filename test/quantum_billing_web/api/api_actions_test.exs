@@ -10,6 +10,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
 
   alias QuantumBilling.Audit.AuditLog
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Repo
 
   defp invoice(attrs \\ %{}) do
@@ -27,7 +28,8 @@ defmodule QuantumBillingWeb.API.ActionsTest do
         |> api_conn()
         |> api_post(~p"/api/v1/invoices/#{invoice.id}/payments", %{
           "reference" => "NEFT-0042",
-          "amount" => 118_000
+          "amount" => 118_000,
+          "method" => "bank_transfer"
         })
 
       assert json_response(conn, 200)["data"]["status"] == "Paid"
@@ -35,6 +37,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       paid = Repo.get!(Invoice, invoice.id)
       assert paid.status == "Paid"
       assert paid.razorpay_payment_id == "ext:NEFT-0042"
+      assert Repo.get_by!(InvoicePayment, invoice_id: invoice.id).method == "bank_transfer"
 
       assert Repo.exists?(
                from l in AuditLog,
@@ -52,6 +55,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       assert Repo.get!(Invoice, invoice.id).status == "Draft"
 
       raw |> api_conn() |> api_post(path, %{"reference" => "R2", "amount" => 118_000})
+      assert Repo.get_by!(InvoicePayment, invoice_id: invoice.id).method == "other"
       again = raw |> api_conn() |> api_post(path, %{"reference" => "R3", "amount" => 118_000})
       assert json_response(again, 409)["error"]["code"] == "already_paid"
 

@@ -80,8 +80,14 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
   def record_payment(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->
       with {:invoice, %{} = invoice} <- {:invoice, Invoices.get_invoice(id)},
-           {:ok, reference, amount} <- ActionParams.payment(conn.body_params),
-           {:ok, paid} <- Payments.record_payment(invoice, reference, amount, audit_opts(conn)) do
+           {:ok, reference, amount, method} <- ActionParams.payment(conn.body_params),
+           {:ok, paid} <-
+             Payments.record_payment(
+               invoice,
+               reference,
+               amount,
+               Keyword.put(audit_opts(conn), :payment_method, method)
+             ) do
         {200,
          InvoiceJSON.show(%{
            invoice: Invoices.get_invoice(paid.id),

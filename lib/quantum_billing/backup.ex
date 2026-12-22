@@ -26,6 +26,7 @@ defmodule QuantumBilling.Backup do
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Invoices.InvoiceItem
   alias QuantumBilling.Money.Paise
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Quotations.Quotation
   alias QuantumBilling.Quotations.QuotationItem
   alias QuantumBilling.Recurring.RecurringProfile
@@ -171,6 +172,9 @@ defmodule QuantumBilling.Backup do
   # Returns marked filed. No author, for the same reason as tasks.
   @compliance_filing_fields ~w(id type period_key filed_on arn note inserted_at)a
 
+  @invoice_payment_fields ~w(id invoice_id amount currency paid_on method reference
+                             provider_payment_id note actor_id inferred inserted_at)a
+
   # Parents before children, so foreign keys resolve on restore.
   @sections [
     {:document_counters, DocumentCounter, ~w(id series period_key next_number)a},
@@ -183,6 +187,7 @@ defmodule QuantumBilling.Backup do
     {:quotation_items, QuotationItem, @quotation_item_fields},
     {:invoices, Invoice, @invoice_fields},
     {:invoice_items, InvoiceItem, @item_fields},
+    {:invoice_payments, InvoicePayment, @invoice_payment_fields},
     {:e_way_bills, EWayBill, @e_way_bill_fields},
     {:e_way_bill_part_b_updates, PartBUpdate, @part_b_fields},
     {:e_way_bill_extensions, EWayBillExtension, @extension_fields},
@@ -307,13 +312,20 @@ defmodule QuantumBilling.Backup do
               {key, insert_all!(schema, data[Atom.to_string(key)], fields)}
             end)
 
+          counts =
+            if Map.has_key?(data, "invoice_payments") do
+              counts
+            else
+              %{counts | invoice_payments: InvoicePayment.backfill_from_paid_invoices()}
+            end
+
           restore_organization!(data["organization"])
           fill_vat_country!()
           fill_payee_snapshot!()
 
           # Rows keep their ids, so move every sequence past them.
           Enum.each(
-            ~w(document_counters field_definitions tax_rates clients quotations quotation_items invoices invoice_items e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
+            ~w(document_counters field_definitions tax_rates clients quotations quotation_items invoices invoice_items invoice_payments e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
                invoice_templates design_assets recurring_profiles credit_notes compliance_tasks
                compliance_filings audit_logs),
             &resync_sequence/1
@@ -465,6 +477,7 @@ defmodule QuantumBilling.Backup do
     parents = [
       {"invoices", "client_id", "clients"},
       {"invoice_items", "invoice_id", "invoices"},
+      {"invoice_payments", "invoice_id", "invoices"},
       {"quotations", "client_id", "clients"},
       {"quotation_items", "quotation_id", "quotations"},
       {"credit_notes", "invoice_id", "invoices"}

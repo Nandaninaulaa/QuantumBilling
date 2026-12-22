@@ -6,17 +6,27 @@ defmodule QuantumBillingWeb.API.ActionParams do
   """
 
   alias QuantumBilling.Money
+  alias QuantumBilling.Payments.InvoicePayment
 
-  @doc "`%{\"reference\" => text, \"amount\" => paise}`."
+  @doc "A reference, amount in minor units and optional payment method."
   def payment(%{} = body) do
-    with :ok <- only(body, ~w(reference amount)),
+    with :ok <- only(body, ~w(reference amount method)),
          {:ok, reference} <- text(body, "reference", 100),
-         {:ok, amount} <- paise(body, "amount", required: true) do
-      {:ok, reference, amount}
+         {:ok, amount} <- paise(body, "amount", required: true),
+         {:ok, method} <- payment_method(body) do
+      {:ok, reference, amount, method}
     end
   end
 
   def payment(_body), do: {:error, %{"body" => ["must be a JSON object"]}}
+
+  defp payment_method(body) do
+    method = Map.get(body, "method", "other")
+
+    if method in InvoicePayment.methods(),
+      do: {:ok, method},
+      else: {:error, %{"method" => ["must be a supported payment method"]}}
+  end
 
   @doc "`%{\"reason\" => text}`."
   def cancellation(%{} = body) do

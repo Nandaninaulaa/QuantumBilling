@@ -913,6 +913,11 @@
           "amount": {
             "type": "integer",
             "description": "Must cover the balance after credit and debit notes (minor units; 10^currency_exponent = one unit)"
+          },
+          "method": {
+            "type": "string",
+            "enum": ["razorpay", "bank_transfer", "upi", "cash", "cheque", "tds", "other"],
+            "default": "other"
           }
         },
         "additionalProperties": false,

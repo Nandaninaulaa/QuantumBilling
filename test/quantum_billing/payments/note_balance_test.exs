@@ -1,10 +1,14 @@
 defmodule QuantumBilling.Payments.NoteBalanceTest do
   use QuantumBilling.DataCase, async: false
 
+  alias QuantumBilling.AccountsFixtures
+  alias QuantumBilling.Audit.AuditLog
+  alias QuantumBilling.Backup
   alias QuantumBilling.Clients.Client
   alias QuantumBilling.CreditNotes
   alias QuantumBilling.Invoices
   alias QuantumBilling.Payments
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Payments.QRCode
   alias QuantumBilling.Settings
 
@@ -97,6 +101,13 @@ defmodule QuantumBilling.Payments.NoteBalanceTest do
     assert {:ok, %{status: "Paid", settled_amount: 94_400, grand_total: 118_000}} =
              Payments.record_payment(invoice, "local-settlement", 94_400)
 
+    assert %InvoicePayment{
+             amount: 94_400,
+             method: "other",
+             reference: "local-settlement",
+             inferred: false
+           } = Repo.get_by!(InvoicePayment, invoice_id: invoice.id)
+
     assert QuantumBilling.Clients.outstanding(client) == second.grand_total
 
     assert {:ok, _note} =
@@ -130,7 +141,66 @@ defmodule QuantumBilling.Payments.NoteBalanceTest do
              Payments.process_razorpay_webhook(payment_event(linked, 141_600))
 
     assert paid.razorpay_payment_id == "pay_local"
+
+    assert [%InvoicePayment{amount: 141_600, provider_payment_id: "pay_local"}] =
+             Repo.all(InvoicePayment)
+
     assert QuantumBilling.Clients.outstanding(client) == 0
+  end
+
+  test "applies invoice principal and rolls back if the gateway ID is already recorded" do
+    sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+    other_sale = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+
+    assert {:ok, _} = Payments.process_razorpay_webhook(payment_event(sale, 120_000))
+
+    assert {:error, :duplicate_payment} =
+             Payments.process_razorpay_webhook(payment_event(other_sale, 118_000))
+
+    assert Repo.reload!(other_sale).status == other_sale.status
+
+    audit =
+      Repo.get_by!(AuditLog, action: "payment_rejected", resource_id: to_string(other_sale.id))
+
+    assert audit.details["reason"] == "duplicate_payment"
+
+    assert [%InvoicePayment{invoice_id: id, amount: 118_000, currency: "INR"}] =
+             Repo.all(InvoicePayment)
+
+    assert id == sale.id
+  end
+
+  test "restores the ledger and backfills backups from before it existed" do
+    paid = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+    legacy_paid = invoice(%{"0" => bolts("Pcs", "1", "1000")}, %{})
+    actor_id = AccountsFixtures.user_fixture().id
+
+    {:ok, _} =
+      Payments.record_payment(paid, "cash-001", paid.grand_total,
+        user_id: actor_id,
+        payment_method: "cash"
+      )
+
+    legacy_paid
+    |> Ecto.Changeset.change(status: "Paid", razorpay_payment_id: "pay_historical")
+    |> Repo.update!()
+
+    data = Jason.decode!(Backup.export_json())
+    assert {:ok, %{invoice_payments: 1}} = Backup.restore_json(Jason.encode!(data))
+
+    assert %InvoicePayment{reference: "cash-001", method: "cash", actor_id: ^actor_id} =
+             Repo.get_by!(InvoicePayment, invoice_id: paid.id)
+
+    assert {:ok, %{invoice_payments: 2}} =
+             data |> Map.delete("invoice_payments") |> Jason.encode!() |> Backup.restore_json()
+
+    assert %InvoicePayment{
+             amount: 118_000,
+             provider_payment_id: "pay_historical",
+             inferred: true,
+             paid_on: nil,
+             method: nil
+           } = Repo.get_by!(InvoicePayment, invoice_id: legacy_paid.id)
   end
 
   describe "a payment link for an amount no longer due" do

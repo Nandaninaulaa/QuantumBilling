@@ -1,9 +1,11 @@
 defmodule QuantumBilling.Payments do
   @moduledoc "Payment links, UPI QR payloads and Razorpay reconciliation."
 
+  alias QuantumBilling.Compliance
   alias QuantumBilling.CreditNotes
   alias QuantumBilling.Invoices
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Payments.InvoicePayment
   alias QuantumBilling.Payments.RazorpayClient
   alias QuantumBilling.InvoiceNotifier
   alias QuantumBilling.Audit
@@ -241,7 +243,14 @@ defmodule QuantumBilling.Payments do
 
     case ref_id && invoice_for_payment(ref_id) do
       %Invoice{} = invoice ->
-        settle_payment(invoice, payment_id, [], &verify_payment(&1, received, payment_id))
+        settle_payment(
+          invoice,
+          payment_id,
+          :razorpay,
+          [],
+          &verify_payment(&1, received, payment_id),
+          received
+        )
 
       nil ->
         {:error, :invoice_not_found}
@@ -255,7 +264,15 @@ defmodule QuantumBilling.Payments do
     with number when is_binary(number) <- captured_invoice_number(payment),
          %Invoice{} = invoice <- invoice_for_payment(number) do
       payment_id = payment["id"]
-      settle_payment(invoice, payment_id, [], &verify_payment(&1, received, payment_id))
+
+      settle_payment(
+        invoice,
+        payment_id,
+        :razorpay,
+        [],
+        &verify_payment(&1, received, payment_id),
+        received
+      )
     else
       _not_found -> {:error, :invoice_not_found}
     end
@@ -417,7 +434,13 @@ defmodule QuantumBilling.Payments do
   """
   def record_payment(%Invoice{} = invoice, reference, amount, audit_opts \\ [])
       when is_binary(reference) and is_integer(amount) do
-    settle_payment(invoice, "ext:" <> reference, audit_opts, &verify_offline(&1, amount))
+    settle_payment(
+      invoice,
+      "ext:" <> reference,
+      :external,
+      audit_opts,
+      &verify_offline(&1, amount)
+    )
   end
 
   defp verify_offline(invoice, amount) do
@@ -448,16 +471,21 @@ defmodule QuantumBilling.Payments do
     do: {:error, :invoice_credited}
 
   def reconcile_payment(%Invoice{} = invoice, payment_id, audit_opts) do
-    settle_payment(invoice, payment_id, audit_opts, fn _current -> :ok end)
+    settle_payment(invoice, payment_id, :manual, audit_opts, fn _current -> :ok end)
   end
 
-  defp settle_payment(invoice, payment_id, audit_opts, verify) do
-    case mark_paid(invoice, payment_id, verify) do
+  defp settle_payment(invoice, payment_id, source, audit_opts, verify, received \\ nil) do
+    payment = ledger_attributes(source, payment_id, audit_opts)
+
+    case mark_paid(invoice, payment_id, payment, verify) do
       {:ok, {:rejected, reason}} ->
         {:error, reason}
 
       {:ok, {:already_paid, current}} ->
         {:ok, current}
+
+      {:error, :duplicate_payment} when source == :razorpay ->
+        reject_payment(invoice, :duplicate_payment, received, payment_id)
 
       {:ok, updated} ->
         amount = settled_amount(updated)
@@ -511,10 +539,26 @@ defmodule QuantumBilling.Payments do
     end
   end
 
+  defp ledger_attributes(:razorpay, payment_id, _audit_opts) do
+    %{method: "razorpay", provider_payment_id: payment_id}
+  end
+
+  defp ledger_attributes(:external, "ext:" <> reference, audit_opts) do
+    %{
+      method: Keyword.get(audit_opts, :payment_method, "other"),
+      reference: reference,
+      actor_id: audit_opts[:user_id]
+    }
+  end
+
+  defp ledger_attributes(:manual, reference, audit_opts) do
+    %{method: "other", reference: reference, actor_id: audit_opts[:user_id]}
+  end
+
   # CreditNotes takes the same invoice lock before it inserts a note, so
   # verification and settlement use one balance. A rejected gateway payment
   # still commits its audit entry and notification.
-  defp mark_paid(%Invoice{id: id}, payment_id, verify) do
+  defp mark_paid(%Invoice{id: id}, payment_id, payment, verify) do
     Repo.transaction(fn ->
       case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE")) do
         nil ->
@@ -522,33 +566,43 @@ defmodule QuantumBilling.Payments do
 
         invoice ->
           case verify.(invoice) do
-            :ok -> settle_locked(invoice, payment_id)
+            :ok -> settle_locked(invoice, payment_id, payment)
             {:error, reason} -> {:rejected, reason}
           end
       end
     end)
   end
 
-  defp settle_locked(%Invoice{status: "Paid"} = invoice, _payment_id),
+  defp settle_locked(%Invoice{status: "Paid"} = invoice, _payment_id, _payment),
     do: {:already_paid, invoice}
 
-  defp settle_locked(%Invoice{status: "Cancelled"}, _payment_id),
+  defp settle_locked(%Invoice{status: "Cancelled"}, _payment_id, _payment),
     do: Repo.rollback(:invoice_cancelled)
 
-  defp settle_locked(%Invoice{status: "Credited"}, _payment_id),
+  defp settle_locked(%Invoice{status: "Credited"}, _payment_id, _payment),
     do: Repo.rollback(:invoice_credited)
 
-  defp settle_locked(invoice, payment_id) do
-    invoice
-    |> Ecto.Changeset.change(
-      status: "Paid",
-      razorpay_payment_id: payment_id,
-      settled_amount: payable_amount(invoice)
-    )
-    |> Repo.update()
-    |> case do
-      {:ok, updated} -> updated
-      {:error, changeset} -> Repo.rollback(changeset)
+  defp settle_locked(invoice, payment_id, payment) do
+    changeset =
+      Ecto.Changeset.change(invoice,
+        status: "Paid",
+        razorpay_payment_id: payment_id,
+        settled_amount: payable_amount(invoice)
+      )
+
+    with {:ok, updated} <- Repo.update(changeset),
+         {:ok, _payment} <-
+           InvoicePayment.insert_settlement(
+             updated,
+             Map.put(payment, :paid_on, Compliance.local_date())
+           ) do
+      updated
+    else
+      {:error, %Ecto.Changeset{errors: [provider_payment_id: _]}} ->
+        Repo.rollback(:duplicate_payment)
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
 end
