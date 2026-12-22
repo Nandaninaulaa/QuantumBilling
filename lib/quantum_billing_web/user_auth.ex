@@ -802,6 +802,7 @@ defmodule QuantumBillingWeb.UserAuth do
     scope
     |> Scope.put_tax_regime(Organization.tax_regime(organization))
     |> Scope.put_logo(organization.doc_logo_path)
+    |> Scope.put_timezone(organization.timezone)
   end
 
   defp put_business_settings(scope), do: scope

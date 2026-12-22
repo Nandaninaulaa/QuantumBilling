@@ -330,6 +330,11 @@ defmodule QuantumBilling.CustomFields.FieldDefinition do
     end
   end
 
+  # Anything else no amount can be read from, such as the client import's
+  # marker for a badly grouped amount, gets the same message as a typo.
+  def cast_value(%__MODULE__{type: "money"}, _raw, currency),
+    do: {:error, money_error(currency || QuantumBilling.Settings.currency_code())}
+
   def cast_value(%__MODULE__{type: "number"}, raw, currency) when is_number(raw),
     do: cast_value(%__MODULE__{type: "number"}, to_string(raw), currency)
 

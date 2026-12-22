@@ -205,7 +205,9 @@ defmodule QuantumBillingWeb.UserLive.Profile do
 
             <div class="flex items-center justify-between gap-2 text-sm">
               <span class="text-base-content/60">Member since</span>
-              <span>{format_date(DateTime.to_date(@current_scope.user.inserted_at))}</span>
+              <span id="profile-member-since">
+                {format_local_date(@current_scope.user.inserted_at, @current_scope.timezone)}
+              </span>
             </div>
           </div>
         </.card>
@@ -277,7 +279,7 @@ defmodule QuantumBillingWeb.UserLive.Profile do
                   </span>
                 </span>
                 <time class="shrink-0 text-xs text-base-content/45" title={to_string(log.inserted_at)}>
-                  {relative_time(log.inserted_at)}
+                  {relative_time(log.inserted_at, @current_scope.timezone)}
                 </time>
               </li>
             </ol>

@@ -230,6 +230,9 @@ defmodule QuantumBilling.Clients.ImportTest do
 
       assert Enum.any?(errors, &String.starts_with?(&1, "Credit limit"))
       assert Enum.any?(errors, &String.starts_with?(&1, "Service fee"))
+      # The custom field names the problem as the built-in money fields do.
+      refute Enum.any?(errors, &(&1 =~ ~r/^Service fee is invalid/))
+      assert Enum.any?(errors, &(&1 =~ ~r/^Service fee must be an amount, like 1250\.50/))
       assert {:ok, [client]} = Clients.import_clients([attrs])
       assert client.opening_balance == 1_250
       assert client.credit_limit == 1_234_567_850

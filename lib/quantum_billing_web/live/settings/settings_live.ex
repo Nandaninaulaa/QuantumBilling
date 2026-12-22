@@ -168,7 +168,8 @@ defmodule QuantumBillingWeb.SettingsLive do
     |> assign_scope_settings(organization)
   end
 
-  # The sidebar follows a regime or logo change at once, not on the next page load.
+  # The sidebar and the dates follow a regime, logo or time zone change at once,
+  # not on the next page load.
   defp assign_scope_settings(socket, organization) do
     case socket.assigns[:current_scope] do
       %Scope{business: %{}} = scope ->
@@ -176,6 +177,7 @@ defmodule QuantumBillingWeb.SettingsLive do
           scope
           |> Scope.put_tax_regime(Organization.tax_regime(organization))
           |> Scope.put_logo(organization.doc_logo_path)
+          |> Scope.put_timezone(organization.timezone)
 
         assign(socket, :current_scope, scope)
 

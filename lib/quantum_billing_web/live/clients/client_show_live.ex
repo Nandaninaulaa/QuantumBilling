@@ -297,7 +297,10 @@ defmodule QuantumBillingWeb.ClientShowLive do
               label="Opening balance"
               value={money(@client.opening_balance, @currency, decimals: 2, space: true)}
             />
-            <.detail label="Added" value={format_date(DateTime.to_date(@client.inserted_at))} />
+            <.detail
+              label="Added"
+              value={format_local_date(@client.inserted_at, @current_scope.timezone)}
+            />
           </dl>
         </.card>
 

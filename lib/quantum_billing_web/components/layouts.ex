@@ -306,6 +306,7 @@ defmodule QuantumBillingWeb.Layouts do
               :if={business_chosen?(@current_scope)}
               notifications={@notifications}
               unread_count={@unread_count}
+              timezone={@current_scope.timezone}
             />
           </div>
         </header>
@@ -440,6 +441,7 @@ defmodule QuantumBillingWeb.Layouts do
 
   attr :notifications, :list, required: true
   attr :unread_count, :integer, required: true
+  attr :timezone, :string, default: nil, doc: "the business's, for dates over a week old"
 
   # The bell at the right of the top bar and its panel, fed by NotificationsHook.
   defp notifications_bell(assigns) do
@@ -522,7 +524,7 @@ defmodule QuantumBillingWeb.Layouts do
                     {notification.title}
                   </span>
                   <span class="shrink-0 text-xs text-base-content/45">
-                    {relative_time(notification.inserted_at)}
+                    {relative_time(notification.inserted_at, @timezone)}
                   </span>
                 </span>
 

@@ -274,6 +274,27 @@ defmodule QuantumBillingWeb.BusinessLocalDatesTest do
     assert has_element?(view, "#bin-invoice-#{yesterday.id}", "Deleted yesterday")
   end
 
+  test "a client added late in the UTC evening shows the local day it was added",
+       %{conn: conn} do
+    client =
+      QuantumBilling.ApiFixtures.client_fixture()
+      |> Ecto.Changeset.change(inserted_at: @now)
+      |> Repo.update!()
+
+    {:ok, view, _html} = live(conn, ~p"/clients/#{client.id}")
+
+    assert has_element?(view, "dd", "01 Dec 2026")
+    refute has_element?(view, "dd", "30 Nov 2026")
+  end
+
+  test "the profile shows the local day the user joined", %{conn: conn, user: user} do
+    user |> Ecto.Changeset.change(inserted_at: @now) |> Repo.update!()
+
+    {:ok, view, _html} = live(conn, ~p"/users/profile")
+
+    assert has_element?(view, "#profile-member-since", "01 Dec 2026")
+  end
+
   defp insert_invoice(number, invoice_date, overrides \\ []) do
     Repo.insert!(
       struct(

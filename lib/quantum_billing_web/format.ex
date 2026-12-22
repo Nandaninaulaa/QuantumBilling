@@ -81,21 +81,32 @@ defmodule QuantumBillingWeb.Format do
   def format_date(nil), do: "—"
 
   @doc """
-  How long ago, coarsely ("2h ago"). Over a week shows the date; the future is "just now".
+  A stored time as `"28 May 2024"` on the calendar of `timezone`, the
+  business's (see `QuantumBilling.Accounts.Scope`). A nil or unknown zone
+  counts as UTC.
   """
-  def relative_time(at, now \\ DateTime.utc_now())
+  def format_local_date(%DateTime{} = at, timezone),
+    do: at |> QuantumBilling.Compliance.in_zone(timezone) |> DateTime.to_date() |> format_date()
 
-  def relative_time(%DateTime{} = at, %DateTime{} = now) do
+  def format_local_date(nil, _timezone), do: "—"
+
+  @doc """
+  How long ago, coarsely ("2h ago"). Over a week shows the date in `timezone`
+  (UTC when nil); the future is "just now".
+  """
+  def relative_time(at, timezone \\ nil, now \\ DateTime.utc_now())
+
+  def relative_time(%DateTime{} = at, timezone, %DateTime{} = now) do
     case DateTime.diff(now, at, :second) do
       seconds when seconds < 60 -> "just now"
       seconds when seconds < 3_600 -> "#{div(seconds, 60)}m ago"
       seconds when seconds < 86_400 -> "#{div(seconds, 3_600)}h ago"
       seconds when seconds < 604_800 -> "#{div(seconds, 86_400)}d ago"
-      _older -> format_date(DateTime.to_date(at))
+      _older -> format_local_date(at, timezone)
     end
   end
 
-  def relative_time(nil, _now), do: "—"
+  def relative_time(nil, _timezone, _now), do: "—"
 
   @ones ~w(Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve
            Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen)

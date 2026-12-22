@@ -9,13 +9,15 @@ defmodule QuantumBilling.Accounts.Scope do
 
   # `business` and `membership` are the business being worked in and the
   # caller's place in it; `businesses` is every one they may switch to.
-  # `tax_regime` and `logo_url` are that business's, read once when it is chosen.
+  # `tax_regime`, `logo_url` and `timezone` are that business's, read once when
+  # it is chosen.
   defstruct user: nil,
             business: nil,
             membership: nil,
             businesses: [],
             tax_regime: nil,
-            logo_url: nil
+            logo_url: nil,
+            timezone: nil
 
   @doc "A scope for `user`, or `nil` without one."
   def for_user(%User{} = user) do
@@ -44,6 +46,10 @@ defmodule QuantumBilling.Accounts.Scope do
   @doc "The scope with the business's tax regime (`\"gst\"` or `\"vat\"`) recorded."
   def put_tax_regime(%__MODULE__{} = scope, regime) when regime in ["gst", "vat"],
     do: %{scope | tax_regime: regime}
+
+  @doc "The scope with the business's time zone recorded, for showing stored times as local dates."
+  def put_timezone(%__MODULE__{} = scope, timezone) when is_binary(timezone) or is_nil(timezone),
+    do: %{scope | timezone: timezone}
 
   # Logos up to this size travel inside the page, as the Company Profile and the
   # business picker already show them; a bigger one is fetched from /uploads.

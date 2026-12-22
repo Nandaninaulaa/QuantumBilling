@@ -130,8 +130,8 @@ defmodule QuantumBillingWeb.SettingsLive.ApiKeys do
     if ApiKey.usable?(key), do: "Active", else: "Expired"
   end
 
-  defp expiry(%ApiKey{expires_at: nil}), do: "Never"
-  defp expiry(%ApiKey{expires_at: at}), do: format_date(DateTime.to_date(at))
+  defp expiry(%ApiKey{expires_at: nil}, _timezone), do: "Never"
+  defp expiry(%ApiKey{expires_at: at}, timezone), do: format_local_date(at, timezone)
 
   def render(assigns) do
     ~H"""
@@ -332,10 +332,10 @@ defmodule QuantumBillingWeb.SettingsLive.ApiKeys do
                   </span>
                 </td>
                 <td class="text-xs text-base-content/60">
-                  {relative_time(key.last_used_at)}
+                  {relative_time(key.last_used_at, @current_scope.timezone)}
                   <span :if={key.last_used_ip} class="block truncate">{key.last_used_ip}</span>
                 </td>
-                <td class="text-xs text-base-content/60">{expiry(key)}</td>
+                <td class="text-xs text-base-content/60">{expiry(key, @current_scope.timezone)}</td>
                 <td class="text-xs">{state(key)}</td>
                 <td class="text-right">
                   <button

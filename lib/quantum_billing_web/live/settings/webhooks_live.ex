@@ -456,7 +456,9 @@ defmodule QuantumBillingWeb.SettingsLive.Webhooks do
                   {delivery.last_status_code && "HTTP #{delivery.last_status_code}"}
                   {delivery.last_error}
                 </td>
-                <td class="text-xs text-base-content/60">{relative_time(delivery.inserted_at)}</td>
+                <td class="text-xs text-base-content/60">
+                  {relative_time(delivery.inserted_at, @current_scope.timezone)}
+                </td>
                 <td class="text-right">
                   <button
                     :if={delivery.status in ["failed", "cancelled", "succeeded"]}
