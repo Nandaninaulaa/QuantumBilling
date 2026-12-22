@@ -58,6 +58,66 @@ defmodule QuantumBilling.BackupTest do
     invoice
   end
 
+  describe "IRN cancellation backups" do
+    test "preserves cancellation history in another business and restores older files" do
+      invoice = invoice_fixture(client_fixture())
+      cancelled_at = ~U[2026-11-24 10:30:00Z]
+
+      invoice =
+        invoice
+        |> Ecto.Changeset.change(
+          status: "Cancelled",
+          irn: String.duplicate("a", 64),
+          irn_mode: "demo",
+          irn_cancelled_at: cancelled_at,
+          irn_cancellation_reason: "1",
+          irn_cancellation_remarks: "Duplicate invoice"
+        )
+        |> Repo.update!()
+
+      json = Backup.export_json()
+      data = Jason.decode!(json)
+      assert [row] = data["invoices"]
+      assert row["irn_cancelled_at"] == DateTime.to_iso8601(cancelled_at)
+      assert row["irn_cancellation_reason"] == "1"
+      assert row["irn_cancellation_remarks"] == "Duplicate invoice"
+
+      legacy =
+        data
+        |> Map.update!("invoices", fn rows ->
+          Enum.map(rows, fn row ->
+            Map.drop(row, ~w(irn_cancelled_at irn_cancellation_reason irn_cancellation_remarks))
+          end)
+        end)
+        |> Jason.encode!()
+
+      {:ok, other} =
+        QuantumBilling.Businesses.create(QuantumBilling.AccountsFixtures.owner_fixture(), %{
+          name: "Restored IRN Firm"
+        })
+
+      Repo.with_business(other, fn ->
+        assert {:ok, %{invoices: 1}} = Backup.restore_json(json)
+        restored = Repo.get!(Invoice, invoice.id)
+        assert restored.status == "Cancelled"
+        assert restored.irn == invoice.irn
+        assert restored.grand_total == invoice.grand_total
+        assert restored.irn_cancelled_at == cancelled_at
+        assert restored.irn_cancellation_reason == "1"
+        assert restored.irn_cancellation_remarks == "Duplicate invoice"
+        assert Invoice.irn_cancelled?(restored)
+
+        assert {:ok, %{invoices: 1}} = Backup.restore_json(legacy)
+        restored = Repo.get!(Invoice, invoice.id)
+        assert restored.status == "Cancelled"
+        assert restored.irn == invoice.irn
+        assert is_nil(restored.irn_cancelled_at)
+        assert is_nil(restored.irn_cancellation_reason)
+        assert is_nil(restored.irn_cancellation_remarks)
+      end)
+    end
+  end
+
   describe "export_json/0" do
     test "produces JSON rather than raising on Ecto structs" do
       client = client_fixture()
