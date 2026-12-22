@@ -94,7 +94,8 @@ defmodule QuantumBilling.Backup do
                      company_name company_address company_gstin company_state remarks terms
                      total_items total_quantity taxable_value cgst_amount sgst_amount igst_amount
                      cess_amount round_off grand_total status irn ack_number ack_date
-                     signed_qr_code signed_invoice irn_mode currency
+                     signed_qr_code signed_invoice irn_mode irn_cancelled_at irn_cancellation_reason
+                     irn_cancellation_remarks currency
                      exchange_rate export_type lut_number razorpay_payment_link_id
                      razorpay_payment_url razorpay_payment_id razorpay_payment_link_amount settled_amount
                      public_token template_id
