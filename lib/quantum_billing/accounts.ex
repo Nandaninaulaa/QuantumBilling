@@ -1090,6 +1090,7 @@ defmodule QuantumBilling.Accounts do
       end
     end)
   end
+
   # Nil actors are reserved for trusted internal callers.
   defp lock_membership_change(business, user, actor) do
     user_ids = if actor, do: [user.id, actor.id], else: [user.id]
