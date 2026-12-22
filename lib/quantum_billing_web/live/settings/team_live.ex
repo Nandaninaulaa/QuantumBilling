@@ -279,6 +279,12 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
         {:error, :last_owner} ->
           {:noreply, put_flash(load_team(socket), :error, @last_owner_message)}
 
+        {:error, :not_owner} ->
+          {:noreply,
+           socket
+           |> put_flash(:error, "Only an owner of this business can change member roles.")
+           |> load_team()}
+
         {:error, _reason} ->
           {:noreply,
            socket |> put_flash(:error, "That role could not be changed.") |> load_team()}
@@ -310,6 +316,12 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
         {:error, :keys_changed} ->
           review_changed_keys(socket, id, :remove)
+
+        {:error, :not_owner} ->
+          {:noreply,
+           socket
+           |> put_flash(:error, "Only an owner of this business can remove members.")
+           |> load_team()}
 
         {:error, _reason} ->
           {:noreply, load_team(socket)}
@@ -678,7 +690,9 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
               phx-click="confirm_offboarding"
               phx-value-review={@offboarding.token}
               data-confirm={api_key_confirmation(@offboarding.keys)}
-              data-confirm-title={if @offboarding.action == :remove, do: "Remove member?", else: "Make staff?"}
+              data-confirm-title={
+                if @offboarding.action == :remove, do: "Remove member?", else: "Make staff?"
+              }
               data-confirm-label={if @offboarding.action == :remove, do: "Remove", else: "Make staff"}
               data-confirm-tone="danger"
             >
