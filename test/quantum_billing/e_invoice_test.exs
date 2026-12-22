@@ -120,6 +120,26 @@ defmodule QuantumBilling.EInvoiceTest do
     invoice(Map.put(attrs, "items", %{"0" => line, "1" => line, "2" => line}))
   end
 
+  # A buyer abroad: no GSTIN, no Indian PIN, and a place of supply outside
+  # Maharashtra, so the ₹1,000 line carries ₹180 IGST.
+  defp export(attrs \\ %{}, item_attrs \\ %{}) do
+    invoice(
+      Map.merge(
+        %{
+          "invoice_type" => "Export Invoice",
+          "client_gstin" => nil,
+          "place_of_supply" => "Other Territory (97)",
+          "client_state" => nil,
+          "client_billing_address" => "500 Market Street\nSan Francisco, CA",
+          "client_city" => "San Francisco",
+          "client_pincode" => "94105"
+        },
+        attrs
+      ),
+      item_attrs
+    )
+  end
+
   defp item_nodes(tree) do
     {_name, _attrs, children} = at(tree, ["ItemList"])
     for {"Item", _attrs, _kids} = item <- children, do: item
@@ -229,16 +249,45 @@ defmodule QuantumBilling.EInvoiceTest do
     end
 
     # Exports do need an IRN; calling one B2C would tell the user it needs none.
-    test "an export without a GSTIN is refused as unsupported, not as B2C" do
-      for attrs <- [%{"invoice_type" => "Export Invoice"}, %{"export_type" => "EXPORT_WITH_PAY"}] do
-        invoice = invoice(Map.put(attrs, "client_gstin", nil))
-        assert {:error, problems} = EInvoice.xml_for(invoice)
-        assert Enum.any?(problems, &String.contains?(&1, "exports is not supported"))
-        refute Enum.any?(problems, &String.contains?(&1, "B2C"))
+    test "an export without a GSTIN can request an IRN, by either marker" do
+      for attrs <- [%{}, %{"invoice_type" => "Tax Invoice", "export_type" => "EXPORT_WITH_PAY"}] do
+        invoice = export(attrs)
 
-        assert {:error, {:einvoice_ineligible, message}} = Invoices.queue_einvoice(invoice)
-        assert message =~ "exports is not supported"
+        assert EInvoice.eligible?(invoice)
+        assert {:ok, _xml} = EInvoice.xml_for(invoice)
+        assert {:ok, :queued} = Invoices.queue_einvoice(invoice)
       end
+    end
+
+    test "to_json/1 emits export SupTyp, foreign BuyerDetails, and ExpDetails for exports" do
+      expwp =
+        invoice(%{
+          "client_gstin" => nil,
+          "export_type" => "EXPORT_WITH_PAY",
+          "currency" => "USD",
+          "exchange_rate" => "82.50"
+        })
+
+      json_wp = EInvoice.to_json(expwp)
+      assert json_wp["TranDetails"]["SupTyp"] == "EXPWP"
+      assert json_wp["BuyerDetails"]["Gstin"] == "URP"
+      assert json_wp["BuyerDetails"]["Pos"] == "96"
+      assert json_wp["BuyerDetails"]["Stcd"] == "96"
+      assert json_wp["BuyerDetails"]["Pin"] == 999_999
+      assert json_wp["ExpDetails"] == %{"ForCur" => "USD", "RefClm" => "Y"}
+
+      expwop =
+        invoice(%{
+          "client_gstin" => nil,
+          "export_type" => "EXPORT_WITHOUT_PAY",
+          "currency" => "EUR",
+          "exchange_rate" => "90.00"
+        })
+
+      json_wop = EInvoice.to_json(expwop)
+      assert json_wop["TranDetails"]["SupTyp"] == "EXPWOP"
+      assert json_wop["BuyerDetails"]["Gstin"] == "URP"
+      assert json_wop["ExpDetails"] == %{"ForCur" => "EUR", "RefClm" => "N"}
     end
 
     test "the seller comes from the organisation, split into its parts" do
@@ -356,6 +405,204 @@ defmodule QuantumBilling.EInvoiceTest do
 
     test "the date is written the way the schema asks" do
       assert text(tree(invoice()), ["DocDtls", "Dt"]) == "18/04/2026"
+    end
+  end
+
+  describe "exports" do
+    test "the buyer abroad is unregistered, in Other Countries, at the IRP's PIN" do
+      tree = tree(export())
+
+      assert text(tree, ["DocDtls", "Typ"]) == "INV"
+      assert text(tree, ["BuyerDtls", "Gstin"]) == "URP"
+      assert text(tree, ["BuyerDtls", "Pos"]) == "96"
+      assert text(tree, ["BuyerDtls", "Stcd"]) == "96"
+      assert text(tree, ["BuyerDtls", "Pin"]) == "999999"
+      assert text(tree, ["BuyerDtls", "Loc"]) == "San Francisco"
+      assert text(tree, ["BuyerDtls", "Addr1"]) == "500 Market Street"
+
+      # The IRP's 999999 stands in for a PIN abroad, so none is needed.
+      assert {:ok, _xml} = EInvoice.xml_for(export(%{"client_pincode" => nil}))
+    end
+
+    test "with IGST paid it is EXPWP and claims the refund; under a LUT, EXPWOP" do
+      paid = tree(export())
+      assert text(paid, ["TranDtls", "SupTyp"]) == "EXPWP"
+      assert text(paid, ["ValDtls", "IgstVal"]) == "180.00"
+      assert text(paid, ["ExpDtls", "RefClm"]) == "Y"
+      # A rupee export names no foreign currency.
+      assert names(at(paid, ["ExpDtls"])) == ["RefClm"]
+
+      for attrs <- [%{}, %{"export_type" => "EXPORT_WITHOUT_PAY"}] do
+        lut = tree(export(attrs, %{"tax_rate" => "0"}))
+        assert text(lut, ["TranDtls", "SupTyp"]) == "EXPWOP"
+        assert text(lut, ["ValDtls", "IgstVal"]) == "0.00"
+        assert text(lut, ["ExpDtls", "RefClm"]) == "N"
+      end
+    end
+
+    test "comes after the totals, as the schema orders it" do
+      assert tree(export()) |> names() |> Enum.take(-2) == ["ValDtls", "ExpDtls"]
+      refute "ExpDtls" in names(tree(invoice()))
+    end
+
+    # USD 1,000 + 18% IGST = USD 1,180, at ₹83.25.
+    test "a foreign-currency export is reported in rupees at its exchange rate" do
+      invoice = export(%{"currency" => "USD", "exchange_rate" => "83.25"})
+      tree = tree(invoice)
+      item = at(tree, ["ItemList", "Item"])
+
+      assert content(at(item, ["UnitPrice"])) == "41625.00"
+      assert content(at(item, ["AssAmt"])) == "83250.00"
+      assert content(at(item, ["IgstAmt"])) == "14985.00"
+      assert content(at(item, ["TotItemVal"])) == "98235.00"
+      assert text(tree, ["ValDtls", "AssVal"]) == "83250.00"
+      assert text(tree, ["ValDtls", "IgstVal"]) == "14985.00"
+      assert text(tree, ["ValDtls", "TotInvVal"]) == "98235.00"
+      assert text(tree, ["ValDtls", "TotInvValFc"]) == "1180.00"
+      assert text(tree, ["ExpDtls", "ForCur"]) == "USD"
+
+      json = EInvoice.to_json(invoice)
+      assert json["ValDetails"]["AssVal"] == 83_250.0
+      assert json["ValDetails"]["TotInvVal"] == 98_235.0
+      assert json["ValDetails"]["TotInvValFc"] == 1180.0
+      assert [%{"UnitPrice" => 41_625.0, "TotAmt" => 83_250.0}] = json["ItemList"]
+      assert json["ExpDetails"] == %{"ForCur" => "USD", "RefClm" => "Y"}
+    end
+
+    # Three lines of USD 555.61 at ₹83.3333: each converts with a rounding
+    # paisa the total doesn't have, and USD 1,966.86 rounds to USD 1,967.
+    test "the converted lines and round-off still add up to the converted total" do
+      line = %{
+        "description" => "Design retainer",
+        "hsn_sac" => "998311",
+        "quantity" => "1",
+        "unit" => "Nos",
+        "rate" => "555.61",
+        "tax_rate" => "18"
+      }
+
+      tree =
+        tree(
+          export(%{
+            "currency" => "USD",
+            "exchange_rate" => "83.3333",
+            "items" => %{"0" => line, "1" => line, "2" => line}
+          })
+        )
+
+      items = item_nodes(tree)
+      value = &Decimal.new(text(tree, ["ValDtls", &1]))
+
+      assert Decimal.equal?(sum(items, "AssAmt"), value.("AssVal"))
+      assert Decimal.equal?(sum(items, "IgstAmt"), value.("IgstVal"))
+
+      assert Decimal.equal?(
+               sum(items, "TotItemVal") |> Decimal.add(value.("RndOffAmt")),
+               value.("TotInvVal")
+             )
+
+      # USD 1,967 at ₹83.3333.
+      assert text(tree, ["ValDtls", "TotInvVal"]) == "163916.60"
+      assert text(tree, ["ValDtls", "RndOffAmt"]) == "11.67"
+    end
+
+    # The rule GSTR-1 files it under: a buyer with a GSTIN is in India (an SEZ
+    # unit, say), so an export type doesn't make the invoice an export.
+    test "a buyer with a GSTIN stays B2B, whatever the export type" do
+      invoice = invoice(%{"export_type" => "EXPORT_WITHOUT_PAY"})
+      tree = tree(invoice)
+
+      assert text(tree, ["TranDtls", "SupTyp"]) == "B2B"
+      assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1ZP"
+      refute "ExpDtls" in names(tree)
+
+      json = EInvoice.to_json(invoice)
+      assert json["TranDetails"]["SupTyp"] == "B2B"
+      assert json["BuyerDetails"]["Gstin"] == "27AAACN1234C1ZP"
+      refute Map.has_key?(json, "ExpDetails")
+    end
+
+    test "is refused when it charges CGST/SGST, which an export never carries" do
+      assert {:error, problems} =
+               EInvoice.xml_for(export(%{"place_of_supply" => "Maharashtra (27)"}))
+
+      assert Enum.any?(problems, &(&1 =~ "charges CGST/SGST"))
+    end
+
+    test "is refused when marked as under a LUT but charging IGST" do
+      assert {:error, problems} =
+               EInvoice.xml_for(export(%{"export_type" => "EXPORT_WITHOUT_PAY"}))
+
+      assert Enum.any?(problems, &(&1 =~ "without payment of tax"))
+    end
+
+    # EXPWP claims a refund of the IGST paid, so there must be some.
+    test "is refused when marked as with payment but charging no IGST" do
+      invoice = export(%{"export_type" => "EXPORT_WITH_PAY"}, %{"tax_rate" => "0"})
+
+      assert {:error, problems} = EInvoice.xml_for(invoice)
+      assert Enum.any?(problems, &(&1 =~ "with payment of tax, but charges no IGST"))
+    end
+
+    # AED 0.01 at ₹22.51 is 22.51 paise: fifty lines round to ₹11.50, but their
+    # AED 0.50 is ₹11.26 (half up), so 24 paise come off 24 of the lines.
+    test "rounding never makes a converted line negative" do
+      line = %{
+        "description" => "Pin",
+        "hsn_sac" => "998311",
+        "quantity" => "1",
+        "unit" => "Nos",
+        "rate" => "0.01",
+        "tax_rate" => "0"
+      }
+
+      tree =
+        tree(
+          export(%{
+            "currency" => "AED",
+            "exchange_rate" => "22.51",
+            "items" => Map.new(0..49, &{"#{&1}", line})
+          })
+        )
+
+      items = item_nodes(tree)
+
+      assert items |> Enum.map(&text(&1, ["AssAmt"])) |> Enum.frequencies() ==
+               %{"0.22" => 24, "0.23" => 26}
+
+      assert text(tree, ["ValDtls", "AssVal"]) == "11.26"
+      assert Decimal.equal?(sum(items, "AssAmt"), Decimal.new("11.26"))
+    end
+
+    # The IRP refuses a line whose amount isn't its quantity times its price.
+    test "a converted unit price times the quantity is the line's amount" do
+      for {currency, rate, quantity, price, unit_price, amount} <- [
+            {"USD", "82.50", "1000", "99.99", "8249.175", "8249175.00"},
+            {"USD", "83.25", "2", "500", "41625.00", "83250.00"},
+            {"GBP", "105.125", "3", "10.01", "1052.30", "3156.90"}
+          ] do
+        invoice =
+          export(%{"currency" => currency, "exchange_rate" => rate}, %{
+            "quantity" => quantity,
+            "rate" => price
+          })
+
+        [item] = item_nodes(tree(invoice))
+        assert text(item, ["UnitPrice"]) == unit_price
+        assert text(item, ["TotAmt"]) == amount
+
+        assert [%{"UnitPrice" => json_price, "TotAmt" => json_amount}] =
+                 EInvoice.to_json(invoice)["ItemList"]
+
+        assert json_price == String.to_float(unit_price)
+        assert json_amount == String.to_float(amount)
+      end
+    end
+
+    # 1 is the column's default, so nobody set a rate for USD.
+    test "is refused in a foreign currency at the default exchange rate" do
+      assert {:error, problems} = EInvoice.xml_for(export(%{"currency" => "USD"}))
+      assert Enum.any?(problems, &(&1 =~ "USD at the default exchange rate of 1"))
     end
   end
 

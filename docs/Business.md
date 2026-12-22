@@ -254,7 +254,7 @@ For example, 2.5 units at AED 99.99 produce AED 249.98. At 5%, VAT is AED 12.50 
 
 Totals are saved with the invoice rather than reconstructed whenever it is viewed. Changing calculation code later therefore does not silently recalculate every old document.
 
-Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency, and reports add amounts as stored; the one conversion is an export's lines in the GSTR-1 export (section 12). These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
+Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency, and reports add amounts as stored. The conversions to rupees are a foreign-currency invoice's e-invoice (section 8) and an export's lines in the GSTR-1 export (section 12). These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
 
 ### Status and document actions
 
@@ -333,7 +333,11 @@ Successful reconciliation saves the payment reference, updates open screens, rec
 
 E-invoice registration is part of India GST. A VAT business has no e-invoice actions, and an invoice raised under VAT is refused even if the business later switches back to GST. The API answers `409 gst_only`.
 
-Only an invoice whose client has a GSTIN can be registered. A domestic B2C supply needs no IRN, so its invoice has no Generate IRN action, and the API, the XML download and the worker refuse it. Exports do need an IRN, but export e-invoicing (supply types EXPWP and EXPWOP, the `URP` buyer and export details) is not supported yet, so an export without a client GSTIN is refused with a message saying so. The API answers both with `409 einvoice_not_applicable`.
+An invoice can be registered when its client has a GSTIN or it is an export. A domestic B2C supply needs no IRN, so its invoice has no Generate IRN action, and the API, the XML download and the worker refuse it; the API answers `409 einvoice_not_applicable`.
+
+An export is decided as in GSTR-1 (section 12): export type `EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the form's "Export Invoice", to a buyer with no GSTIN. A buyer with a GSTIN is in India, so its invoice stays B2B whatever its export type. An export's e-invoice has supply type EXPWP (IGST paid, refund claimed) or EXPWOP (under a LUT or bond), chosen as GSTR-1 chooses WPAY and WOPAY. Its buyer is unregistered (`URP`) and abroad (state code and place of supply 96, PIN 999999), so no Indian PIN is needed. Its export details say whether a refund is claimed and, for a foreign-currency invoice, name the currency. The country code is left out, because a GST business can't record a client's country yet.
+
+The e-invoice is in rupees. A foreign-currency invoice is converted at its own exchange rate, with each figure's rounding spread over the lines, at most a paisa each, so they add up, and the invoice's own total is given as the foreign-currency total. The round-off takes up whatever conversion leaves between the lines and that total. An export is refused, naming what to correct, when it charges CGST or SGST, when it is marked as without payment but charges IGST, or when it is marked as with payment but charges none. A converted unit price is the converted line amount divided by the quantity, to three decimal places, so that the two agree. Any invoice in a foreign currency is refused when it has no exchange rate or the default rate of 1. The exchange rate can't be set in the invoice form yet.
 
 Requesting an e-invoice queues an Oban job and immediately shows Pending E-Invoice. The worker is designed to validate the invoice and then request an IRN. Success stores the IRN, acknowledgement number/date, signed QR payload, and signed invoice data; failure records E-Invoice Failed and is eligible for worker retry. The job carries the invoice's business, so it reads that business's IRP credentials and updates the invoice in its own books.
 
@@ -434,7 +438,7 @@ GSTR-1 export is not available to a VAT business, and there is no VAT return exp
 
 - **Table 4 (B2B):** invoices to registered buyers, by GSTIN, with the reverse-charge flag taken from the invoice.
 - **Table 5 (B2CL):** inter-state invoices to unregistered buyers above ₹1,00,000, or above ₹2,50,000 for invoices dated before 1 August 2024.
-- **Table 6A (EXP):** exports, meaning an invoice with export type `EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the form's "Export Invoice", to a buyer with no GSTIN. A buyer with a GSTIN is in India, so that invoice stays in Table 4. The API's export type says WPAY (IGST paid) or WOPAY (under a LUT or bond); the form's "Export Invoice" is WPAY if it charges IGST and WOPAY if not. A foreign-currency export is converted to rupees at its own exchange rate, line by line, with the rounding on its largest line so the lines add up to its converted totals.
+- **Table 6A (EXP):** exports, meaning an invoice with export type `EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the form's "Export Invoice", to a buyer with no GSTIN. A buyer with a GSTIN is in India, so that invoice stays in Table 4. The API's export type says WPAY (IGST paid) or WOPAY (under a LUT or bond); the form's "Export Invoice" is WPAY if it charges IGST and WOPAY if not. A foreign-currency export is converted to rupees at its own exchange rate, line by line, with the rounding spread over the lines, at most a paisa each, so they add up to its converted totals.
 - **Table 7 (B2CS):** all other consumer sales, by place of supply, rate and supply type.
 - **Table 9B:** credit and debit notes, by note date. Notes on Table 4 invoices go in CDNR. Notes on Table 5 invoices go in CDNUR as B2CL, and notes on exports go there as EXPWP or EXPWOP, converted at their invoice's exchange rate. Notes on Table 7 sales have no row of their own; they are netted into Table 7.
 - **Table 12 (HSN):** by HSN/SAC code and rate, reported separately for B2B and B2C (exports under B2C), with IGST, CGST and SGST. It is net of notes, and services (SAC codes starting 99) report no quantity.

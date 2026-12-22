@@ -90,6 +90,24 @@ defmodule QuantumBilling.GSTNExporterTest do
       end
     end
 
+    test "refuses an export with payment of tax that charged no IGST" do
+      exporter_in("Maharashtra (27)")
+
+      item = %{
+        "description" => "Design",
+        "quantity" => "1",
+        "rate" => "1000",
+        "tax_rate" => "0",
+        "hsn_sac" => "998313"
+      }
+
+      assert {:ok, invoice} =
+               create_export(%{"export_type" => "EXPORT_WITH_PAY", "items" => %{"0" => item}})
+
+      assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
+      assert message =~ "#{invoice.invoice_number} is marked as an export with payment of tax"
+    end
+
     test "refuses an export that charged CGST and SGST" do
       exporter_in("Maharashtra (27)")
 
