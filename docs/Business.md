@@ -176,6 +176,8 @@ Changing a client later does not automatically rewrite the customer details copi
 
 When importing clients, payment terms must be 0 to 365 whole days. The importer accepts a day count, phrases such as `Net 30`, `Net30`, `Net-30` or `30 days`, and `Due on receipt` for zero days. Rows with invalid terms appear under **Needs fixing** in the preview.
 
+For opening balances, credit limits and custom money fields, use a decimal point for fractional amounts (for example, `12.50`). You can omit thousands separators or use Indian (`1,23,456.78`) or Western (`123,456.78`) grouping. Ambiguous amounts such as `12,50` and malformed amounts such as `1,,250` appear under **Needs fixing**.
+
 ## 6. Prepare and issue an invoice
 
 ### Document inputs

@@ -187,6 +187,55 @@ defmodule QuantumBilling.Clients.ImportTest do
       assert "PIN / postal code must be 6 digits." in errors
     end
 
+    test "rejects ambiguous and malformed amounts during preview and import" do
+      for amount <- ["12,50", "1,,250", ",250", "1,250,", "1234,567", "1,234,56,789", "1.2,3"] do
+        assert [%{status: :invalid, attrs: attrs, errors: errors}] =
+                 classify([row(%{balance: amount})])
+
+        assert Enum.any?(errors, &String.starts_with?(&1, "Opening balance"))
+        assert {:error, changeset} = Clients.import_clients([attrs])
+        assert Keyword.has_key?(changeset.errors, :opening_balance)
+      end
+
+      assert Clients.list_clients() == []
+    end
+
+    test "checks grouping after an attached currency code on all money fields" do
+      fee = field_fixture("client", %{"label" => "Service fee", "type" => "money"})
+      mapping = Map.merge(mapping(), %{"10" => "credit_limit", "11" => "custom:" <> fee.key})
+      valid = row(%{balance: "INR1,250.50"}) ++ ["inr1,00,000", "USD1,234.56"]
+      invalid = row(%{balance: "INR12,50", phone: "9988776655"}) ++ ["INR12,50", "USD12,50"]
+
+      assert [%{status: :ready, attrs: attrs}, %{status: :invalid, errors: errors}] =
+               Import.classify([valid, invalid], mapping, "gst", [fee])
+
+      for label <- ["Opening balance", "Credit limit", "Service fee"] do
+        assert Enum.any?(errors, &String.starts_with?(&1, label))
+      end
+
+      assert {:ok, [client]} = Clients.import_clients([attrs])
+      assert client.opening_balance == 125_050
+      assert client.credit_limit == 10_000_000
+      assert client.custom_fields[fee.key] == 123_456
+    end
+
+    test "applies grouping rules to credit limits and money custom fields" do
+      fee = field_fixture("client", %{"label" => "Service fee", "type" => "money"})
+      mapping = Map.merge(mapping(), %{"10" => "credit_limit", "11" => "custom:" <> fee.key})
+      invalid = row() ++ ["12,50", "1,,250"]
+      valid = row(%{balance: "12.50"}) ++ ["₹1,23,45,678.50", "USD 1,234,567.89"]
+
+      assert [%{status: :invalid, errors: errors}, %{status: :ready, attrs: attrs}] =
+               Import.classify([invalid, valid], mapping, "gst", [fee])
+
+      assert Enum.any?(errors, &String.starts_with?(&1, "Credit limit"))
+      assert Enum.any?(errors, &String.starts_with?(&1, "Service fee"))
+      assert {:ok, [client]} = Clients.import_clients([attrs])
+      assert client.opening_balance == 1_250
+      assert client.credit_limit == 1_234_567_850
+      assert client.custom_fields[fee.key] == 123_456_789
+    end
+
     test "rejects malformed payment terms during preview and import" do
       for terms <- [
             "-30",
