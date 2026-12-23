@@ -401,6 +401,137 @@ defmodule QuantumBilling.BackupTest do
   end
 
   describe "restore_json/1" do
+    test "round-trips auto-paused recurring failures and retains the missed cycle on reactivation" do
+      client = client_fixture()
+      due_date = ~D[2026-12-01]
+      resume_date = ~D[2026-12-05]
+      failed_at = ~U[2026-12-03 09:30:00Z]
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Retainer",
+          client_id: client.id,
+          next_run_date: due_date,
+          auto_send_email: false
+        })
+
+      profile =
+        profile
+        |> Ecto.Changeset.change(
+          status: "Paused",
+          consecutive_failures: 3,
+          last_failed_at: failed_at,
+          last_failure_reason: "Invoice validation failed"
+        )
+        |> Repo.update!()
+
+      assert QuantumBilling.Recurring.RecurringProfile.auto_paused?(profile)
+
+      json = Backup.export_json()
+      [%{"id" => exported_id} = exported] = Jason.decode!(json)["recurring_profiles"]
+      assert exported_id == profile.id
+      assert exported["consecutive_failures"] == 3
+      assert {:ok, ^failed_at, _offset} = DateTime.from_iso8601(exported["last_failed_at"])
+      assert exported["last_failure_reason"] == "Invoice validation failed"
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(json)
+      restored = Recurring.get_profile!(profile.id)
+
+      assert restored.status == "Paused"
+      assert restored.consecutive_failures == 3
+      assert restored.last_failed_at == failed_at
+      assert restored.last_failure_reason == "Invoice validation failed"
+      assert restored.next_run_date == due_date
+      assert QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+
+      assert {:ok, resumed} =
+               Recurring.update_profile(restored, %{status: "Active"}, resume_date)
+
+      assert resumed.status == "Active"
+      assert resumed.next_run_date == due_date
+      assert resumed.consecutive_failures == 0
+      assert resumed.last_failed_at == nil
+      assert resumed.last_failure_reason == nil
+    end
+
+    test "round-trips manual pauses without turning them into circuit breaker pauses" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Manually paused",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01],
+          status: "Paused",
+          auto_send_email: false
+        })
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(Backup.export_json())
+      restored = Recurring.get_profile!(profile.id)
+
+      refute QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+      assert restored.consecutive_failures == 0
+      assert restored.last_failed_at == nil
+      assert restored.last_failure_reason == nil
+
+      assert {:ok, resumed} =
+               Recurring.update_profile(restored, %{status: "Active"}, ~D[2026-12-05])
+
+      assert resumed.next_run_date == ~D[2027-01-01]
+    end
+
+    test "legacy backups without failure fields still restore with manual-pause defaults" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Legacy paused",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01],
+          status: "Paused",
+          auto_send_email: false
+        })
+
+      legacy =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.update!("recurring_profiles", fn rows ->
+          Enum.map(rows, &Map.drop(&1, ~w(consecutive_failures last_failed_at last_failure_reason)))
+        end)
+        |> Jason.encode!()
+
+      assert {:ok, %{recurring_profiles: 1}} = Backup.restore_json(legacy)
+      restored = Recurring.get_profile!(profile.id)
+
+      assert restored.consecutive_failures == 0
+      assert restored.last_failed_at == nil
+      assert restored.last_failure_reason == nil
+      refute QuantumBilling.Recurring.RecurringProfile.auto_paused?(restored)
+    end
+
+    test "a malformed failure counter is rejected before restoring the backup" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Check type",
+          client_id: client.id,
+          next_run_date: ~D[2026-12-01]
+        })
+
+      invalid =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.update!("recurring_profiles", fn rows ->
+          Enum.map(rows, &Map.put(&1, "consecutive_failures", "not-a-number"))
+        end)
+        |> Jason.encode!()
+
+      assert {:error, message} = Backup.restore_json(invalid)
+      assert message =~ "recurring_profiles[1].consecutive_failures"
+      assert Recurring.get_profile!(profile.id).status == "Active"
+    end
+
     test "preserves the intended recurring billing day and fills it for older backups" do
       client = client_fixture()
 
