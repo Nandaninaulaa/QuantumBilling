@@ -323,9 +323,13 @@ defmodule QuantumBilling.CustomFields.FieldDefinition do
     else
       currency = currency || QuantumBilling.Settings.currency_code()
 
-      case Money.parse(raw, currency) do
-        {:ok, minor} when abs(minor) < 100_000_000_000_000 -> {:ok, minor}
-        _error -> {:error, money_error(currency)}
+      if is_binary(raw) and not valid_money_text?(raw) do
+        {:error, money_error(currency)}
+      else
+        case Money.parse(raw, currency) do
+          {:ok, minor} when abs(minor) < 100_000_000_000_000 -> {:ok, minor}
+          _error -> {:error, money_error(currency)}
+        end
       end
     end
   end
@@ -355,9 +359,37 @@ defmodule QuantumBilling.CustomFields.FieldDefinition do
   defp cast_string(%{type: "long_text"}, value), do: max_length(value, 5000)
 
   defp cast_string(%{type: "number"}, value) do
-    case Decimal.parse(String.replace(value, ",", "")) do
-      {decimal, ""} when byte_size(value) <= 30 -> {:ok, Decimal.to_string(decimal, :normal)}
-      _error -> {:error, "must be a number"}
+    if not String.contains?(value, ",") or valid_grouped_number?(value) do
+      case Decimal.parse(String.replace(value, ",", "")) do
+        {decimal, ""} when byte_size(value) <= 30 ->
+          {:ok, Decimal.to_string(decimal, :normal)}
+
+        _error ->
+          {:error, "must be a number"}
+      end
+    else
+      {:error, "must be a number"}
+    end
+  end
+
+  # Validate the original text before removing punctuation: commas may only
+  # separate thousands in a valid Western or Indian grouping, never decimals.
+  defp valid_grouped_number?(value) do
+    Regex.match?(
+      ~r/^-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,2}(?:,[0-9]{2})+,[0-9]{3})(?:\.[0-9]+)?$/,
+      value
+    )
+  end
+
+  # Money.parse/2 strips punctuation. First validate symbols and separators
+  # on the original value to prevent changing its numeric meaning.
+  defp valid_money_text?(value) do
+    case Regex.run(
+           ~r/^(-?)(?:(?:₹|£|€|\$|[A-Za-z]{3})\s*)?([0-9][0-9,.]*)$/,
+           String.trim(value)
+         ) do
+      [_, sign, digits] -> valid_grouped_number?(sign <> digits)
+      _ -> false
     end
   end
 

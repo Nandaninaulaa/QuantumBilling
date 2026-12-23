@@ -66,6 +66,90 @@ defmodule QuantumBilling.CustomFieldsTest do
       assert {:error, _} = FieldDefinition.cast_value(definition("number"), "12abc")
     end
 
+    test "number fields accept valid Indian and Western digit grouping" do
+      for {raw, expected} <- [
+            {"1,23,456.78", "123456.78"},
+            {"1,234,567.89", "1234567.89"},
+            {"1,250.50", "1250.50"},
+            {"-1,23,456.78", "-123456.78"},
+            {"1250.50", "1250.50"},
+            {"0", "0"}
+          ] do
+        assert {:ok, ^expected} = FieldDefinition.cast_value(definition("number"), raw)
+      end
+    end
+
+    test "number fields refuse ambiguous separators rather than changing digits" do
+      for raw <- [
+            "12,50",
+            "12.3,4",
+            "1,23",
+            "1,234,56",
+            "1,2,345",
+            "1,,234",
+            ",123",
+            "123,",
+            "12.3.4",
+            "1$2.00"
+          ] do
+        assert {:error, "must be a number"} =
+                 FieldDefinition.cast_value(definition("number"), raw)
+      end
+    end
+
+    test "money fields keep valid grouped and plain amounts in minor units" do
+      for {raw, currency, expected} <- [
+            {"₹1,250.50", "INR", 125_050},
+            {"1,23,456.78", "INR", 12_345_678},
+            {"1,234,567.89", "INR", 123_456_789},
+            {"-1,23,456.78", "INR", -12_345_678},
+            {"12.50", "INR", 1_250},
+            {"AED 1,250.50", "AED", 125_050},
+            {"12.345", "KWD", 12_345},
+            {"BHD 1,250.5", "BHD", 1_250_500},
+            {"-1,23,456.789", "OMR", -123_456_789},
+            {12, "INR", 1_200}
+          ] do
+        assert {:ok, ^expected} = FieldDefinition.cast_value(definition("money"), raw, currency)
+      end
+    end
+
+    test "money fields reject malformed markers, grouping, and fractional separators" do
+      for raw <- [
+            "1$2.00",
+            "12.3,4",
+            "12,50",
+            "1,234,56",
+            "1,2,345",
+            "1,,234",
+            "1,234.",
+            "1.23.4",
+            "12₹.00",
+            "₹12$3.00"
+          ] do
+        assert {:error, "must be an amount, like 1250.50"} =
+                 FieldDefinition.cast_value(definition("money"), raw, "INR")
+      end
+    end
+
+    test "money fields enforce currency-specific fractional precision" do
+      assert {:error, "must be an amount, like 1250.50"} =
+               FieldDefinition.cast_value(definition("money"), "12.345", "INR")
+
+      assert {:error, "must be an amount, like 1250.500"} =
+               FieldDefinition.cast_value(definition("money"), "12.3456", "KWD")
+
+      assert {:error, "must be an amount, like 1250.500"} =
+               FieldDefinition.cast_value(definition("money"), "12,3.456", "BHD")
+    end
+
+    test "blank and invalid money or number types preserve their contracts" do
+      assert :empty = FieldDefinition.cast_value(definition("money"), "   ", "INR")
+      assert :empty = FieldDefinition.cast_value(definition("number"), "   ")
+      assert {:error, _} = FieldDefinition.cast_value(definition("money"), %{}, "INR")
+      assert {:error, "is invalid"} = FieldDefinition.cast_value(definition("number"), %{})
+    end
+
     test "money is typed in rupees and stored in paise" do
       assert {:ok, 125_050} = FieldDefinition.cast_value(definition("money"), "₹1,250.50")
       assert {:error, _} = FieldDefinition.cast_value(definition("money"), "lots")
